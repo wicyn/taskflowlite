@@ -10,7 +10,6 @@
 
 #include <concepts>
 #include <cstddef>
-#include <cstdint>
 #include <exception>
 #include <functional>
 #include <memory>
@@ -18,14 +17,12 @@
 #include <sstream>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <type_traits>
 #include <utility>
 
 #include "work.hpp"
 #include "semaphore.hpp"
 #include "enums.hpp"
-#include "traits.hpp"
 
 namespace tfl {
 
@@ -85,8 +82,8 @@ public:
     /// @return 观察者数量，0 表示无观察者或观察者数据尚未分配。
     [[nodiscard]] std::size_t num_observers() const noexcept;
 
-    /// @brief 获取底层任务节点类型，由 Work 当前 Payload 的 Invoker 类型决定。
-    /// @return 当前 Payload 对应的 TaskType。
+    /// @brief 获取底层任务节点类型，由 Work 创建时安装的 Invoker 类型决定。
+    /// @return 节点创建时确定的 TaskType。
     [[nodiscard]] TaskType type() const noexcept;
 
     /// @brief 检测任务是否已经保存异常指针。
@@ -273,6 +270,7 @@ inline void TaskView::for_each_release(F&& visitor) const noexcept(
 ///
 /// 句柄只保存 `Work*`；复制会产生别名，移动会清空源句柄，任何操作都不会复制
 /// 或延长节点生命周期。节点由所属 `Flow`、动态子图或异步任务状态管理。
+/// 节点的执行体及任务类型在创建时确定，Task 不提供执行体重绑定接口。
 ///
 /// @warning `valid()` 只能检查非空，不能识别悬空句柄；图修改和句柄操作不得与节点执行并发。
 class Task {
@@ -351,7 +349,7 @@ public:
     /// @brief 检测当前句柄是否非空（m_work != nullptr），与 valid() 语义等价，支持 `if(task)`。
     [[nodiscard]] explicit operator bool() const noexcept;
 
-    /// @brief 获取底层任务节点类型，由 Work 当前 Payload 的 Invoker 类型决定。
+    /// @brief 获取底层任务节点类型，由 Work 创建时安装的 Invoker 类型决定。
     /// @return TaskType 枚举值（Basic, Branch, Runtime, Graph 等）。
     [[nodiscard]] TaskType type() const noexcept;
 
@@ -375,138 +373,6 @@ public:
 
     /// @brief 将当前任务节点的 D2 描述写入输出流。
     void dump(std::ostream& ostream, Direction dir = Direction::Default) const;
-
-    // ============================================================================
-    // 执行体重绑定
-    // ============================================================================
-
-    /// @brief 将当前静态图节点的执行体替换为普通 callable。
-    ///
-    /// Work 节点身份、名称、边关系、信号量和观察者保持不变，仅替换内部 Payload。
-    /// 典型用途是先通过 `FlowBuilder::placeholder()` 建立图结构，再补充实际执行体。
-    ///
-    /// @warning 不得与当前 Graph 的执行并发调用。
-    template <typename T>
-        requires (basic_invocable<T> && capturable<T>)
-    Task& work(T&& task);
-
-    /// @brief 将当前静态图节点的执行体替换为单目标条件分支 callable。
-    template <typename T>
-        requires (branch_invocable<T> && capturable<T>)
-    Task& work(T&& task);
-
-    /// @brief 将当前静态图节点的执行体替换为多目标条件分支 callable。
-    template <typename T>
-        requires (multi_branch_invocable<T> && capturable<T>)
-    Task& work(T&& task);
-
-    /// @brief 将当前静态图节点的执行体替换为单目标 Jump callable。
-    template <typename T>
-        requires (jump_invocable<T> && capturable<T>)
-    Task& work(T&& task);
-
-    /// @brief 将当前静态图节点的执行体替换为多目标 MultiJump callable。
-    template <typename T>
-        requires (multi_jump_invocable<T> && capturable<T>)
-    Task& work(T&& task);
-
-    /// @brief 将当前静态图节点的执行体替换为 Runtime callable。
-    template <typename T>
-        requires (runtime_invocable<T> && capturable<T>)
-    Task& work(T&& task);
-
-    /// @brief 将当前静态图节点的执行体替换为 SubFlow callable。
-    template <typename T>
-        requires (subflow_invocable<T> && capturable<T>)
-    Task& work(T&& task);
-
-    /// @brief 将当前静态图节点替换为单次执行的 Module 节点。
-    template <mutable_graph_holder Gh>
-    Task& work(Gh&& gh);
-
-    /// @brief 将当前静态图节点替换为最多执行 num 次的 Module 节点。
-    /// @tparam I 满足 `std::integral` 的整数类型。
-    /// @warning 有符号负数会按无符号转换规则转换为 `std::uint64_t`。
-    template <mutable_graph_holder Gh, std::integral I>
-    Task& work(Gh&& gh, I num);
-
-    /// @brief 将当前静态图节点替换为由终止谓词控制的 Module 节点。
-    template <mutable_graph_holder Gh, module_predicate P>
-        requires capturable<P>
-    Task& work(Gh&& gh, P&& pred);
-
-    // ============================================================================
-    // 执行对象原地重绑定
-    // ============================================================================
-
-    /// @brief 原地构造普通 callable，并返回内部对象引用。
-    template <typename T, typename... Args>
-        requires (std::same_as<T, std::decay_t<T>> && basic_invocable<T> && std::constructible_from<T, Args&&...>)
-    [[nodiscard]] T& work_object(Args&&... args);
-
-    /// @brief 原地构造单目标条件分支 callable，并返回内部对象引用。
-    template <typename T, typename... Args>
-        requires (std::same_as<T, std::decay_t<T>> && branch_invocable<T> && std::constructible_from<T, Args&&...>)
-    [[nodiscard]] T& work_object(Args&&... args);
-
-    /// @brief 原地构造多目标条件分支 callable，并返回内部对象引用。
-    template <typename T, typename... Args>
-        requires (std::same_as<T, std::decay_t<T>> && multi_branch_invocable<T> && std::constructible_from<T, Args&&...>)
-    [[nodiscard]] T& work_object(Args&&... args);
-
-    /// @brief 原地构造单目标 Jump callable，并返回内部对象引用。
-    template <typename T, typename... Args>
-        requires (std::same_as<T, std::decay_t<T>> && jump_invocable<T> && std::constructible_from<T, Args&&...>)
-    [[nodiscard]] T& work_object(Args&&... args);
-
-    /// @brief 原地构造 MultiJump callable，并返回内部对象引用。
-    template <typename T, typename... Args>
-        requires (std::same_as<T, std::decay_t<T>> && multi_jump_invocable<T> && std::constructible_from<T, Args&&...>)
-    [[nodiscard]] T& work_object(Args&&... args);
-
-    /// @brief 原地构造 Runtime callable，并返回内部对象引用。
-    template <typename T, typename... Args>
-        requires (std::same_as<T, std::decay_t<T>> && runtime_invocable<T> && std::constructible_from<T, Args&&...>)
-    [[nodiscard]] T& work_object(Args&&... args);
-
-    /// @brief 原地构造 SubFlow callable，并返回内部对象引用。
-    template <typename T, typename... Args>
-        requires (std::same_as<T, std::decay_t<T>> && subflow_invocable<T> && std::constructible_from<T, Args&&...>)
-    [[nodiscard]] T& work_object(Args&&... args);
-
-    /// @brief 原地默认构造子图持有者，并绑定为单次 Module。
-    template <mutable_graph_holder Gh>
-        requires (std::same_as<Gh, std::decay_t<Gh>> && std::constructible_from<Gh>)
-    [[nodiscard]] Gh& work_object();
-
-    /// @brief 原地默认构造子图持有者，并绑定为最多执行 num 次的 Module。
-    /// @tparam I 满足 `std::integral` 的整数类型。
-    /// @warning 有符号负数会按无符号转换规则转换为 `std::uint64_t`。
-    template <mutable_graph_holder Gh, std::integral I>
-        requires (std::same_as<Gh, std::decay_t<Gh>> && std::constructible_from<Gh>)
-    [[nodiscard]] Gh& work_object(I num);
-
-    /// @brief 原地默认构造子图持有者，并绑定终止谓词。
-    template <mutable_graph_holder Gh, module_predicate P>
-        requires (std::same_as<Gh, std::decay_t<Gh>> && capturable<P> && std::constructible_from<Gh>)
-    [[nodiscard]] Gh& work_object(P&& pred);
-
-    /// @brief 使用 tuple 参数原地构造子图持有者，并绑定为单次 Module。
-    template <mutable_graph_holder Gh, typename Tuple>
-        requires (std::same_as<Gh, std::decay_t<Gh>> && tuple_constructible_from<Gh, Tuple&&>)
-    [[nodiscard]] Gh& work_object(Tuple&& args);
-
-    /// @brief 使用 tuple 参数原地构造子图持有者，并绑定为最多执行 num 次的 Module。
-    /// @tparam I 满足 `std::integral` 的整数类型。
-    /// @warning 有符号负数会按无符号转换规则转换为 `std::uint64_t`。
-    template <mutable_graph_holder Gh, typename Tuple, std::integral I>
-        requires (std::same_as<Gh, std::decay_t<Gh>> && tuple_constructible_from<Gh, Tuple&&>)
-    [[nodiscard]] Gh& work_object(Tuple&& args, I num);
-
-    /// @brief 使用 tuple 参数原地构造子图持有者，并绑定终止谓词。
-    template <mutable_graph_holder Gh, typename Tuple, module_predicate P>
-        requires (std::same_as<Gh, std::decay_t<Gh>> && capturable<P> && tuple_constructible_from<Gh, Tuple&&>)
-    [[nodiscard]] Gh& work_object(Tuple&& args, P&& pred);
 
     // ============================================================================
     // 拓扑构建
@@ -704,258 +570,11 @@ protected:
 
     /// @brief 从底层 Work 指针构造任务句柄。
     explicit Task(Work* work) noexcept;
-
-    template <typename Invoker, typename... Args>
-    Invoker& _replace_work(Args&&... args);
 };
 
 // ============================================================================
 // Task 实现
 // ============================================================================
-// ============================================================================
-// 执行体重绑定
-// ============================================================================
-
-template <typename Invoker, typename... Args>
-inline Invoker& Task::_replace_work(Args&&... args) {
-    TFL_ASSERT(m_work);
-    TFL_ASSERT(m_work->m_graph && "Task::work only supports static Graph nodes");
-    return m_work->template emplace<Invoker>(std::forward<Args>(args)...);
-}
-
-// ============================================================================
-// Basic
-// ============================================================================
-
-template <typename T>
-    requires (basic_invocable<T> && capturable<T>)
-inline Task& Task::work(T&& task) {
-    using Invoker = BasicInvoker<std::decay_t<T>>;
-    _replace_work<Invoker>(std::forward<T>(task));
-    return *this;
-}
-
-// ============================================================================
-// Branch
-// ============================================================================
-
-template <typename T>
-    requires (branch_invocable<T> && capturable<T>)
-inline Task& Task::work(T&& task) {
-    using Invoker = BranchInvoker<std::decay_t<T>>;
-    _replace_work<Invoker>(std::forward<T>(task));
-    return *this;
-}
-
-// ============================================================================
-// MultiBranch
-// ============================================================================
-
-template <typename T>
-    requires (multi_branch_invocable<T> && capturable<T>)
-inline Task& Task::work(T&& task) {
-    using Invoker = MultiBranchInvoker<std::decay_t<T>>;
-    _replace_work<Invoker>(std::forward<T>(task));
-    return *this;
-}
-
-// ============================================================================
-// Jump
-// ============================================================================
-
-template <typename T>
-    requires (jump_invocable<T> && capturable<T>)
-inline Task& Task::work(T&& task) {
-    using Invoker = JumpInvoker<std::decay_t<T>>;
-    _replace_work<Invoker>(std::forward<T>(task));
-    return *this;
-}
-
-// ============================================================================
-// MultiJump
-// ============================================================================
-
-template <typename T>
-    requires (multi_jump_invocable<T> && capturable<T>)
-inline Task& Task::work(T&& task) {
-    using Invoker = MultiJumpInvoker<std::decay_t<T>>;
-    _replace_work<Invoker>(std::forward<T>(task));
-    return *this;
-}
-
-// ============================================================================
-// Runtime
-// ============================================================================
-
-template <typename T>
-    requires (runtime_invocable<T> && capturable<T>)
-inline Task& Task::work(T&& task) {
-    using Invoker = RuntimeInvoker<std::decay_t<T>>;
-    _replace_work<Invoker>(std::forward<T>(task));
-    return *this;
-}
-
-// ============================================================================
-// SubFlow
-// ============================================================================
-
-template <typename T>
-    requires (subflow_invocable<T> && capturable<T>)
-inline Task& Task::work(T&& task) {
-    using Invoker = SubFlowInvoker<std::decay_t<T>>;
-    _replace_work<Invoker>(std::forward<T>(task));
-    return *this;
-}
-
-// ============================================================================
-// Module
-// ============================================================================
-
-template <mutable_graph_holder Gh>
-inline Task& Task::work(Gh&& gh) {
-    return work(std::forward<Gh>(gh), std::uint64_t{1});
-}
-
-template <mutable_graph_holder Gh, std::integral I>
-inline Task& Task::work(Gh&& gh, I num) {
-    return work(std::forward<Gh>(gh), [count = static_cast<std::uint64_t>(num)](std::uint64_t iteration) noexcept {
-        return iteration >= count;
-    });
-}
-
-template <mutable_graph_holder Gh, module_predicate P>
-    requires capturable<P>
-inline Task& Task::work(Gh&& gh, P&& pred) {
-    using Invoker = ModuleInvoker<detail::captured_t<Gh>, std::decay_t<P>>;
-    _replace_work<Invoker>(detail::capture(std::forward<Gh>(gh)), std::forward<P>(pred));
-    return *this;
-}
-
-// ============================================================================
-// Basic Object
-// ============================================================================
-
-template <typename T, typename... Args>
-    requires (std::same_as<T, std::decay_t<T>> && basic_invocable<T> && std::constructible_from<T, Args&&...>)
-inline T& Task::work_object(Args&&... args) {
-    using Invoker = BasicInvoker<T>;
-    return _replace_work<Invoker>(std::in_place, std::forward<Args>(args)...).object();
-}
-
-// ============================================================================
-// Branch Object
-// ============================================================================
-
-template <typename T, typename... Args>
-    requires (std::same_as<T, std::decay_t<T>> && branch_invocable<T> && std::constructible_from<T, Args&&...>)
-inline T& Task::work_object(Args&&... args) {
-    using Invoker = BranchInvoker<T>;
-    return _replace_work<Invoker>(std::in_place, std::forward<Args>(args)...).object();
-}
-
-// ============================================================================
-// MultiBranch Object
-// ============================================================================
-
-template <typename T, typename... Args>
-    requires (std::same_as<T, std::decay_t<T>> && multi_branch_invocable<T> && std::constructible_from<T, Args&&...>)
-inline T& Task::work_object(Args&&... args) {
-    using Invoker = MultiBranchInvoker<T>;
-    return _replace_work<Invoker>(std::in_place, std::forward<Args>(args)...).object();
-}
-
-// ============================================================================
-// Jump Object
-// ============================================================================
-
-template <typename T, typename... Args>
-    requires (std::same_as<T, std::decay_t<T>> && jump_invocable<T> && std::constructible_from<T, Args&&...>)
-inline T& Task::work_object(Args&&... args) {
-    using Invoker = JumpInvoker<T>;
-    return _replace_work<Invoker>(std::in_place, std::forward<Args>(args)...).object();
-}
-
-// ============================================================================
-// MultiJump Object
-// ============================================================================
-
-template <typename T, typename... Args>
-    requires (std::same_as<T, std::decay_t<T>> && multi_jump_invocable<T> && std::constructible_from<T, Args&&...>)
-inline T& Task::work_object(Args&&... args) {
-    using Invoker = MultiJumpInvoker<T>;
-    return _replace_work<Invoker>(std::in_place, std::forward<Args>(args)...).object();
-}
-
-// ============================================================================
-// Runtime Object
-// ============================================================================
-
-template <typename T, typename... Args>
-    requires (std::same_as<T, std::decay_t<T>> && runtime_invocable<T> && std::constructible_from<T, Args&&...>)
-inline T& Task::work_object(Args&&... args) {
-    using Invoker = RuntimeInvoker<T>;
-    return _replace_work<Invoker>(std::in_place, std::forward<Args>(args)...).object();
-}
-
-// ============================================================================
-// SubFlow Object
-// ============================================================================
-
-template <typename T, typename... Args>
-    requires (std::same_as<T, std::decay_t<T>> && subflow_invocable<T> && std::constructible_from<T, Args&&...>)
-inline T& Task::work_object(Args&&... args) {
-    using Invoker = SubFlowInvoker<T>;
-    return _replace_work<Invoker>(std::in_place, std::forward<Args>(args)...).object();
-}
-
-// ============================================================================
-// Module Object
-// ============================================================================
-
-template <mutable_graph_holder Gh>
-    requires (std::same_as<Gh, std::decay_t<Gh>> && std::constructible_from<Gh>)
-inline Gh& Task::work_object() {
-    return work_object<Gh>(std::tuple{});
-}
-
-template <mutable_graph_holder Gh, std::integral I>
-    requires (std::same_as<Gh, std::decay_t<Gh>> && std::constructible_from<Gh>)
-inline Gh& Task::work_object(I num) {
-    return work_object<Gh>(std::tuple{}, num);
-}
-
-template <mutable_graph_holder Gh, module_predicate P>
-    requires (std::same_as<Gh, std::decay_t<Gh>> && capturable<P> && std::constructible_from<Gh>)
-inline Gh& Task::work_object(P&& pred) {
-    return work_object<Gh>(std::tuple{}, std::forward<P>(pred));
-}
-
-template <mutable_graph_holder Gh, typename Tuple>
-    requires (std::same_as<Gh, std::decay_t<Gh>> && tuple_constructible_from<Gh, Tuple&&>)
-inline Gh& Task::work_object(Tuple&& args) {
-    return work_object<Gh>(std::forward<Tuple>(args), std::uint64_t{1});
-}
-
-template <mutable_graph_holder Gh, typename Tuple, std::integral I>
-    requires (std::same_as<Gh, std::decay_t<Gh>> && tuple_constructible_from<Gh, Tuple&&>)
-inline Gh& Task::work_object(Tuple&& args, I num) {
-    return work_object<Gh>(std::forward<Tuple>(args), [count = static_cast<std::uint64_t>(num)](std::uint64_t iteration) noexcept {
-        return iteration >= count;
-    });
-}
-
-template <mutable_graph_holder Gh, typename Tuple, module_predicate P>
-    requires (std::same_as<Gh, std::decay_t<Gh>> && capturable<P> && tuple_constructible_from<Gh, Tuple&&>)
-inline Gh& Task::work_object(Tuple&& args, P&& pred) {
-    return std::apply([this, &pred](auto&&... values) -> Gh& {
-        using Invoker = ModuleInvoker<Gh, std::decay_t<P>>;
-        return _replace_work<Invoker>(
-                   std::in_place,
-                   std::forward<P>(pred),
-                   std::forward<decltype(values)>(values)...
-                   ).object();
-    }, std::forward<Tuple>(args));
-}
 
 inline Task::Task(Work* work) noexcept : m_work{work} {}
 inline Task::Task(std::nullptr_t) noexcept : m_work{nullptr} {}

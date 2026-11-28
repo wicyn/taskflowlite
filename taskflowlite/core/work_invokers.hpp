@@ -138,7 +138,7 @@ public:
         : m_func(std::forward<Args>(args)...) {}
 
     /// @brief 返回内部保存的 callable 引用。
-    /// @warning 引用不延长对象生命周期；对象销毁或被替换后失效。
+    /// @warning 引用不延长对象生命周期；对象销毁后失效。
     [[nodiscard]] F& object() noexcept {
         return m_func;
     }
@@ -181,7 +181,7 @@ public:
         : m_func(std::forward<Args>(args)...) {}
 
     /// @brief 返回内部保存的 callable 引用。
-    /// @warning 引用不延长对象生命周期；对象销毁或被替换后失效。
+    /// @warning 引用不延长对象生命周期；对象销毁后失效。
     [[nodiscard]] F& object() noexcept {
         return m_func;
     }
@@ -224,7 +224,7 @@ public:
         : m_func(std::forward<Args>(args)...) {}
 
     /// @brief 返回内部保存的 callable 引用。
-    /// @warning 引用不延长对象生命周期；对象销毁或被替换后失效。
+    /// @warning 引用不延长对象生命周期；对象销毁后失效。
     [[nodiscard]] F& object() noexcept {
         return m_func;
     }
@@ -267,7 +267,7 @@ public:
         : m_func(std::forward<Args>(args)...) {}
 
     /// @brief 返回内部保存的 callable 引用。
-    /// @warning 引用不延长对象生命周期；对象销毁或被替换后失效。
+    /// @warning 引用不延长对象生命周期；对象销毁后失效。
     [[nodiscard]] F& object() noexcept {
         return m_func;
     }
@@ -310,7 +310,7 @@ public:
         : m_func(std::forward<Args>(args)...) {}
 
     /// @brief 返回内部保存的 callable 引用。
-    /// @warning 引用不延长对象生命周期；对象销毁或被替换后失效。
+    /// @warning 引用不延长对象生命周期；对象销毁后失效。
     [[nodiscard]] F& object() noexcept {
         return m_func;
     }
@@ -353,7 +353,7 @@ public:
         : m_func(std::forward<Args>(args)...) {}
 
     /// @brief 返回内部保存的 callable 引用。
-    /// @warning 引用不延长对象生命周期；对象销毁或被替换后失效。
+    /// @warning 引用不延长对象生命周期；对象销毁后失效。
     [[nodiscard]] F& object() noexcept {
         return m_func;
     }
@@ -400,7 +400,7 @@ public:
         : m_func(std::forward<Args>(args)...) {}
 
     /// @brief 返回内部保存的 callable 引用。
-    /// @warning 引用不延长对象生命周期；对象销毁或被替换后失效。
+    /// @warning 引用不延长对象生命周期；对象销毁后失效。
     [[nodiscard]] F& object() noexcept {
         return m_func;
     }
@@ -471,7 +471,7 @@ public:
         : m_func(std::forward<Args>(args)...) {}
 
     /// @brief 返回内部保存的 callable 引用。
-    /// @warning 引用不延长对象生命周期；对象销毁或被替换后失效。
+    /// @warning 引用不延长对象生命周期；对象销毁后失效。
     [[nodiscard]] F& object() noexcept {
         return m_func;
     }
@@ -1092,7 +1092,7 @@ public:
         , m_pred{std::forward<V>(pred)} {}
 
     /// @brief 返回内部保存的子图持有者存储对象引用。
-    /// @warning 引用不延长对象生命周期；对象销毁或被替换后失效。
+    /// @warning 引用不延长对象生命周期；对象销毁后失效。
     [[nodiscard]] GhStore& object() noexcept {
         return m_gh_store;
     }
@@ -2192,7 +2192,7 @@ public:
         , m_callback{std::forward<W>(callback)} {}
 
     /// @brief 返回内部保存的子图持有者存储对象引用。
-    /// @warning 引用不延长对象生命周期；对象销毁或被替换后失效。
+    /// @warning 引用不延长对象生命周期；对象销毁后失效。
     [[nodiscard]] GhStore& object() noexcept {
         return m_gh_store;
     }

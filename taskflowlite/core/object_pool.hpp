@@ -82,12 +82,13 @@ static_assert(std::is_trivially_copyable_v<TaggedHead128>);
 
 /// @brief 64-bit tagged head：低 PointerBits 保存指针，其余高位保存 ABA 版本计数器。
 ///
-/// 默认 PointerBits == 48：
+/// 当 PointerBits == 48 时：
 ///
 /// - 低 48-bit 保存指针；
 /// - 高 16-bit 保存 ABA 版本计数器。
 ///
 /// @tparam PointerBits 用于保存指针的低位数量，必须保留至少 16-bit tag。
+/// @note 当 TF_POINTER_BITS > 48 时，不可使用默认模板参数实例化此压缩类型。
 /// @warning 只能编码高位全部为零的地址。
 /// @warning 默认 16-bit tag 每 65536 次 head 修改后发生一次回绕。
 template <int PointerBits = TF_POINTER_BITS>
@@ -145,9 +146,9 @@ public:
 
 static_assert(sizeof(void*) == 8, "TaggedHead64 requires a 64-bit target");
 static_assert(sizeof(std::uintptr_t) == 8, "TaggedHead64 requires 64-bit uintptr_t");
-static_assert(sizeof(TaggedHead64<>) == 8);
-static_assert(alignof(TaggedHead64<>) == alignof(std::uintptr_t));
-static_assert(std::is_trivially_copyable_v<TaggedHead64<>>);
+static_assert(sizeof(TaggedHead64<48>) == 8);
+static_assert(alignof(TaggedHead64<48>) == alignof(std::uintptr_t));
+static_assert(std::is_trivially_copyable_v<TaggedHead64<48>>);
 static_assert(std::is_same_v<TaggedHead64<48>::tag_type, std::uint16_t>);
 
 /// @brief ObjectPool 可使用的 tagged head 类型约束。
@@ -166,15 +167,32 @@ concept tagged_head =
     };
 
 
+namespace detail {
+
+/// @brief 根据地址宽度和平台原子能力选择默认 tagged head。
+///
+/// 只有地址宽度不超过 48 位且 128-bit atomic 并非始终无锁时，
+/// 才实例化压缩的 TaggedHead64。其余情况使用完整指针的 TaggedHead128。
+template <int PointerBits, bool UseCompact = (PointerBits <= 48 && !std::atomic<TaggedHead128>::is_always_lock_free)>
+struct DefaultTaggedHeadSelector {
+    using type = TaggedHead128;
+};
+
+/// @brief 压缩地址满足约束时使用 64-bit tagged head。
+template <int PointerBits>
+struct DefaultTaggedHeadSelector<PointerBits, true> {
+    using type = TaggedHead64<PointerBits>;
+};
+
+}  // namespace detail
+
 /// @brief ObjectPool 默认使用的 tagged head 类型。
 ///
-/// 平台原生支持无锁 128-bit atomic 时优先使用 TaggedHead128，
-/// 否则回退到 TaggedHead64<>，避免默认配置依赖锁实现的 128-bit atomic。
-using DefaultTaggedHead = std::conditional_t<
-    std::atomic<TaggedHead128>::is_always_lock_free,
-    TaggedHead128,
-    TaggedHead64<>
-    >;
+/// 优先使用始终无锁的 128-bit atomic；否则在地址宽度不超过 48 位时
+/// 使用 TaggedHead64<TF_POINTER_BITS>。地址宽度超过 48 位时始终使用
+/// TaggedHead128，以避免截断指针，即使平台的 128-bit atomic 并非无锁。
+/// @note 部分平台使用 128-bit atomic 时需要链接额外的原子操作运行库。
+using DefaultTaggedHead = typename detail::DefaultTaggedHeadSelector<TF_POINTER_BITS>::type;
 
 // ============================================================================
 // ObjectPool
@@ -200,7 +218,7 @@ using DefaultTaggedHead = std::conditional_t<
 /// @tparam T 对象池管理的对象类型。
 /// @tparam BucketCount Bucket 数量，必须为 2 的幂。
 /// @tparam BlocksPerSlab 每个 Slab 包含的 ObjectBlock 数量。
-/// @tparam TaggedHead tagged head 类型，通常使用 TaggedHead128 或 TaggedHead64<>。
+/// @tparam TaggedHead tagged head 类型，默认由 DefaultTaggedHead 根据平台配置选择。
 template <typename T, std::size_t BucketCount = 32, std::size_t BlocksPerSlab = 64, tagged_head TaggedHead = DefaultTaggedHead>
     requires std::is_object_v<T> && (!std::is_const_v<T>) && (!std::is_volatile_v<T>) && (BucketCount > 0) && (std::has_single_bit(BucketCount)) && (BlocksPerSlab > 0)
 class ObjectPool final : public Immovable<ObjectPool<T, BucketCount, BlocksPerSlab, TaggedHead>> {

@@ -20,7 +20,9 @@
 #include <type_traits>
 #include <utility>
 
+#include "exception.hpp"
 #include "graph.hpp"
+#include "macros.hpp"
 #include "task.hpp"
 #include "task_object.hpp"
 #include "traits.hpp"
@@ -133,9 +135,11 @@ public:
     /// @tparam Gh 满足 `mutable_graph_holder` 的子图持有者类型。
     /// @param gh 要执行的子图；左值按非拥有引用保存，右值按值保存到节点内。
     /// @return 指向新节点的非拥有 `Task`；节点由当前图管理。
+    /// @throws Exception 子图与当前构建器绑定同一个 Graph。
     /// @throws std::bad_alloc 节点或图存储分配失败。
     /// @throws ... 子图持有者存储构造失败时原样传播。
     /// @warning 左值子图必须存活到该模块节点完成最后一次执行。
+    /// @pre 子图不得通过其他 Module 间接引用当前 Graph。
     template <mutable_graph_holder Gh>
     Task emplace(Gh&& gh);
 
@@ -145,9 +149,11 @@ public:
     /// @param gh 要执行的子图；左值按非拥有引用保存，右值按值保存到节点内。
     /// @param num 最大迭代次数；0 表示不执行子图。
     /// @return 指向新节点的非拥有 `Task`；节点由当前图管理。
+    /// @throws Exception 子图与当前构建器绑定同一个 Graph。
     /// @throws std::bad_alloc 节点或图存储分配失败。
     /// @throws ... 子图持有者存储构造失败时原样传播。
     /// @warning 左值子图必须存活到该模块节点完成最后一次执行。
+    /// @pre 子图不得通过其他 Module 间接引用当前 Graph。
     /// @warning 有符号负数会按无符号转换规则转换为 `std::uint64_t`。
     /// @note 子图为空、拓扑停止或执行异常时，实际迭代次数可能少于 `num`。
     template <mutable_graph_holder Gh, std::integral I>
@@ -159,9 +165,11 @@ public:
     /// @param gh 要执行的子图；左值按非拥有引用保存，右值按值保存到节点内。
     /// @param pred 每轮执行前调用的终止谓词；返回 true 时不再启动下一轮。
     /// @return 指向新节点的非拥有 `Task`；节点由当前图管理。
+    /// @throws Exception 子图与当前构建器绑定同一个 Graph。
     /// @throws std::bad_alloc 节点或图存储分配失败。
     /// @throws ... 子图持有者或谓词的存储构造失败时原样传播。
     /// @warning 左值子图必须存活到该模块节点完成最后一次执行。
+    /// @pre 子图不得通过其他 Module 间接引用当前 Graph。
     /// @note 谓词按衰减类型保存；空子图会直接结束迭代。
     template <mutable_graph_holder Gh, module_predicate P>
         requires capturable<P>
@@ -285,6 +293,8 @@ public:
     /// @tparam Gh 节点实际保存的子图持有者类型。
     /// @return 关联新节点及内部子图持有者的非拥有 TaskObject。
     /// @note 不创建 Gh 临时对象，不要求 Gh 可复制或可移动。
+    /// @throws Exception 构造后的子图与当前构建器绑定同一个 Graph。
+    /// @pre 子图不得通过其他 Module 间接引用当前 Graph。
     /// @warning 节点销毁或内部对象被替换后，已取得的对象引用失效。
     template <mutable_graph_holder Gh>
         requires (std::same_as<Gh, std::decay_t<Gh>> && std::constructible_from<Gh>)
@@ -297,6 +307,8 @@ public:
     /// @return 关联新节点及内部子图持有者的非拥有 TaskObject。
     /// @note 不创建 Gh 临时对象，不要求 Gh 可复制或可移动。
     /// @note 子图为空、拓扑停止或执行异常时，实际执行次数可能少于 num。
+    /// @throws Exception 构造后的子图与当前构建器绑定同一个 Graph。
+    /// @pre 子图不得通过其他 Module 间接引用当前 Graph。
     /// @warning 节点销毁或内部对象被替换后，已取得的对象引用失效。
     /// @warning 有符号负数会按无符号转换规则转换为 `std::uint64_t`。
     template <mutable_graph_holder Gh, std::integral I>
@@ -310,6 +322,8 @@ public:
     /// @return 关联新节点及内部子图持有者的非拥有 TaskObject。
     /// @note 谓词按衰减类型保存；使用 std::ref 显式借用外部谓词。
     /// @note 不创建 Gh 临时对象，不要求 Gh 可复制或可移动。
+    /// @throws Exception 构造后的子图与当前构建器绑定同一个 Graph。
+    /// @pre 子图不得通过其他 Module 间接引用当前 Graph。
     /// @warning 节点销毁或内部对象被替换后，已取得的对象引用失效。
     template <mutable_graph_holder Gh, module_predicate P>
         requires (std::same_as<Gh, std::decay_t<Gh>> && capturable<P> && std::constructible_from<Gh>)
@@ -326,6 +340,8 @@ public:
     /// @return 关联新节点及内部子图持有者的非拥有 TaskObject。
     /// @note 本次调用内立即展开 args，不保存 tuple 本身。
     /// @note 不创建 Gh 临时对象，不要求 Gh 可复制或可移动。
+    /// @throws Exception 构造后的子图与当前构建器绑定同一个 Graph。
+    /// @pre 子图不得通过其他 Module 间接引用当前 Graph。
     /// @warning 节点销毁或内部对象被替换后，已取得的对象引用失效。
     template <mutable_graph_holder Gh, typename Tuple>
         requires (std::same_as<Gh, std::decay_t<Gh>> && tuple_constructible_from<Gh, Tuple&&>)
@@ -341,6 +357,8 @@ public:
     /// @note 本次调用内立即展开 args，不保存 tuple 本身。
     /// @note 不创建 Gh 临时对象，不要求 Gh 可复制或可移动。
     /// @note 子图为空、拓扑停止或执行异常时，实际执行次数可能少于 num。
+    /// @throws Exception 构造后的子图与当前构建器绑定同一个 Graph。
+    /// @pre 子图不得通过其他 Module 间接引用当前 Graph。
     /// @warning 节点销毁或内部对象被替换后，已取得的对象引用失效。
     /// @warning 有符号负数会按无符号转换规则转换为 `std::uint64_t`。
     template <mutable_graph_holder Gh, typename Tuple, std::integral I>
@@ -357,6 +375,8 @@ public:
     /// @note 本次调用内立即展开 args，不保存 tuple 本身。
     /// @note 谓词按衰减类型保存；使用 std::ref 显式借用外部谓词。
     /// @note 不创建 Gh 临时对象，不要求 Gh 可复制或可移动。
+    /// @throws Exception 构造后的子图与当前构建器绑定同一个 Graph。
+    /// @pre 子图不得通过其他 Module 间接引用当前 Graph。
     /// @warning 节点销毁或内部对象被替换后，已取得的对象引用失效。
     template <mutable_graph_holder Gh, typename Tuple, module_predicate P>
         requires (std::same_as<Gh, std::decay_t<Gh>> && capturable<P> && tuple_constructible_from<Gh, Tuple&&>)
@@ -563,6 +583,11 @@ inline Task FlowBuilder::emplace(Gh&& gh, I num) {
 template <mutable_graph_holder Gh, module_predicate P>
     requires capturable<P>
 inline Task FlowBuilder::emplace(Gh&& gh, P&& pred) {
+    // 在捕获或移动子图持有者之前，拒绝直接引用当前图。
+    if (std::addressof(detail::to_graph(gh)) == std::addressof(m_graph)) [[unlikely]] {
+        TFL_THROW(Exception{"FlowBuilder::emplace: module cannot reference its own graph."});
+    }
+
     return Task{m_graph.emplace(make_module(std::addressof(m_graph), std::forward<Gh>(gh), std::forward<P>(pred)))};
 }
 
@@ -689,6 +714,12 @@ inline TaskObject<Gh> FlowBuilder::emplace_object(Tuple&& args, P&& pred) {
             std::forward<P>(pred),
             std::forward<decltype(values)>(values)...
             );
+
+        // 原地构造的持有者也可能借用当前图；在插入前检查并销毁非法节点。
+        if (std::addressof(detail::to_graph(object)) == std::addressof(m_graph)) [[unlikely]] {
+            destroy_work(work);
+            TFL_THROW(Exception{"FlowBuilder::emplace_object: module cannot reference its own graph."});
+        }
 
         return TaskObject<Gh>{Task{m_graph.emplace(work)}, object};
     }, std::forward<Tuple>(args));

@@ -191,7 +191,7 @@ template <typename F>
 
 /// @brief 创建循环执行指定子图的静态 Module 节点。
 ///
-/// Graph holder 按统一 capture 规则保存，predicate 决定是否终止后续迭代。
+/// Graph holder 按 captured_t 规则保存（左值借用、右值拥有），predicate 决定是否终止后续迭代。
 ///
 /// @tparam Gh Graph holder 类型。
 /// @tparam P 子图终止谓词类型。
@@ -207,7 +207,7 @@ template <mutable_graph_holder Gh, module_predicate P>
     return create_work(
         std::in_place_type<Invoker>,
         graph,
-        detail::capture(std::forward<Gh>(graph_holder)),
+        std::forward<Gh>(graph_holder),
         std::forward<P>(pred)
         );
 }
@@ -219,7 +219,7 @@ template <mutable_graph_holder Gh, module_predicate P>
 /// @param args 完美转发给 F 构造函数的参数。
 /// @return 创建完成的 Work 和内部 callable 引用。
 /// @note 不创建 F 临时对象，不要求 F 可复制或可移动。
-/// @warning 对象销毁或被替换后，返回的引用失效。
+/// @warning 对象销毁后，返回的引用失效。
 template <typename F, typename... Args>
     requires (std::same_as<F, std::decay_t<F>> && basic_invocable<F> && std::constructible_from<F, Args&&...>)
 [[nodiscard]] std::pair<Work*, F&> make_basic_object(const Graph* graph, Args&&... args) {
@@ -242,7 +242,7 @@ template <typename F, typename... Args>
 /// @param args 完美转发给 F 构造函数的参数。
 /// @return 创建完成的 Work 和内部 callable 引用。
 /// @note 不创建 F 临时对象，不要求 F 可复制或可移动。
-/// @warning 对象销毁或被替换后，返回的引用失效。
+/// @warning 对象销毁后，返回的引用失效。
 template <typename F, typename... Args>
     requires (std::same_as<F, std::decay_t<F>> && branch_invocable<F> && std::constructible_from<F, Args&&...>)
 [[nodiscard]] std::pair<Work*, F&> make_branch_object(const Graph* graph, Args&&... args) {
@@ -265,7 +265,7 @@ template <typename F, typename... Args>
 /// @param args 完美转发给 F 构造函数的参数。
 /// @return 创建完成的 Work 和内部 callable 引用。
 /// @note 不创建 F 临时对象，不要求 F 可复制或可移动。
-/// @warning 对象销毁或被替换后，返回的引用失效。
+/// @warning 对象销毁后，返回的引用失效。
 template <typename F, typename... Args>
     requires (std::same_as<F, std::decay_t<F>> && multi_branch_invocable<F> && std::constructible_from<F, Args&&...>)
 [[nodiscard]] std::pair<Work*, F&> make_multi_branch_object(const Graph* graph, Args&&... args) {
@@ -288,7 +288,7 @@ template <typename F, typename... Args>
 /// @param args 完美转发给 F 构造函数的参数。
 /// @return 创建完成的 Work 和内部 callable 引用。
 /// @note 不创建 F 临时对象，不要求 F 可复制或可移动。
-/// @warning 对象销毁或被替换后，返回的引用失效。
+/// @warning 对象销毁后，返回的引用失效。
 template <typename F, typename... Args>
     requires (std::same_as<F, std::decay_t<F>> && jump_invocable<F> && std::constructible_from<F, Args&&...>)
 [[nodiscard]] std::pair<Work*, F&> make_jump_object(const Graph* graph, Args&&... args) {
@@ -312,7 +312,7 @@ template <typename F, typename... Args>
 /// @param args 完美转发给 F 构造函数的参数。
 /// @return 创建完成的 Work 和内部 callable 引用。
 /// @note 不创建 F 临时对象，不要求 F 可复制或可移动。
-/// @warning 对象销毁或被替换后，返回的引用失效。
+/// @warning 对象销毁后，返回的引用失效。
 template <typename F, typename... Args>
     requires (std::same_as<F, std::decay_t<F>> && multi_jump_invocable<F> && std::constructible_from<F, Args&&...>)
 [[nodiscard]] std::pair<Work*, F&> make_multi_jump_object(const Graph* graph, Args&&... args) {
@@ -335,7 +335,7 @@ template <typename F, typename... Args>
 /// @param args 完美转发给 F 构造函数的参数。
 /// @return 创建完成的 Work 和内部 callable 引用。
 /// @note 不创建 F 临时对象，不要求 F 可复制或可移动。
-/// @warning 对象销毁或被替换后，返回的引用失效。
+/// @warning 对象销毁后，返回的引用失效。
 template <typename F, typename... Args>
     requires (std::same_as<F, std::decay_t<F>> && runtime_invocable<F> && std::constructible_from<F, Args&&...>)
 [[nodiscard]] std::pair<Work*, F&> make_runtime_object(const Graph* graph, Args&&... args) {
@@ -358,7 +358,7 @@ template <typename F, typename... Args>
 /// @param args 完美转发给 F 构造函数的参数。
 /// @return 创建完成的 Work 和内部 callable 引用。
 /// @note 不创建 F 临时对象，不要求 F 可复制或可移动。
-/// @warning 对象销毁或被替换后，返回的引用失效。
+/// @warning 对象销毁后，返回的引用失效。
 template <typename F, typename... Args>
     requires (std::same_as<F, std::decay_t<F>> && subflow_invocable<F> && std::constructible_from<F, Args&&...>)
 [[nodiscard]] std::pair<Work*, F&> make_subflow_object(const Graph* graph, Args&&... args) {
@@ -381,7 +381,7 @@ template <typename F, typename... Args>
 /// @param args 完美转发给 F 构造函数的参数。
 /// @return 创建完成的 Work 和内部 callable 引用。
 /// @note 不创建 F 临时对象，不要求 F 可复制或可移动。
-/// @warning 对象销毁或被替换后，返回的引用失效。
+/// @warning 对象销毁后，返回的引用失效。
 template <typename F, typename... Args>
     requires (std::same_as<F, std::decay_t<F>> && coro_invocable<F> && std::constructible_from<F, Args&&...>)
 [[nodiscard]] std::pair<Work*, F&> make_coro_object(const Graph* graph, Args&&... args) {
@@ -407,7 +407,7 @@ template <typename F, typename... Args>
 /// @param args 完美转发给 Gh 构造函数的参数。
 /// @return 创建完成的 Work 和内部 Graph holder 引用。
 /// @note 不创建 Gh 临时对象，不要求 Gh 可复制或可移动。
-/// @warning 对象销毁或被替换后，返回的引用失效。
+/// @warning 对象销毁后，返回的引用失效。
 template <typename Gh, module_predicate P, typename... Args>
     requires (std::same_as<Gh, std::decay_t<Gh>> && mutable_graph_holder<Gh> && capturable<P> && std::constructible_from<Gh, Args&&...>)
 [[nodiscard]] std::pair<Work*, Gh&> make_module_object(const Graph* graph, P&& pred, Args&&... args) {
@@ -540,7 +540,7 @@ template <mutable_graph_holder Gh, module_predicate P, callback C>
         parent,
         executor,
         parent_topology,
-        detail::capture(std::forward<Gh>(graph_holder)),
+        std::forward<Gh>(graph_holder),
         std::forward<P>(pred),
         std::forward<C>(callback)
         );
@@ -672,7 +672,7 @@ template <mutable_graph_holder Gh, module_predicate P, callback C>
         parent,
         executor,
         parent_topology,
-        detail::capture(std::forward<Gh>(graph_holder)),
+        std::forward<Gh>(graph_holder),
         std::forward<P>(pred),
         std::forward<C>(callback)
         );
@@ -797,7 +797,7 @@ template <mutable_graph_holder Gh, module_predicate P, callback C>
         std::in_place_type<Invoker>,
         static_cast<Work*>(nullptr),
         executor,
-        detail::capture(std::forward<Gh>(graph_holder)),
+        std::forward<Gh>(graph_holder),
         std::forward<P>(pred),
         std::forward<C>(callback)
         );
@@ -812,7 +812,7 @@ template <mutable_graph_holder Gh, module_predicate P, callback C>
 /// @param args 完美转发给 F 构造函数的参数。
 /// @return 创建完成的 Work、ResultSlot 和内部 callable 引用。
 /// @note 本函数只创建节点，不启动任务；不要求 F 可复制或可移动。
-/// @warning 对象销毁或被替换后，返回的引用失效。
+/// @warning 对象销毁后，返回的引用失效。
 template <typename F, typename... Args>
     requires (std::same_as<F, std::decay_t<F>> && basic_invocable<F> && std::constructible_from<F, Args&&...>)
 [[nodiscard]] std::tuple<Work*, ResultSlot<basic_return_t<F>>*, F&> make_async_task_basic_object(Executor& executor, Args&&... args) {
@@ -837,7 +837,7 @@ template <typename F, typename... Args>
 /// @param args 完美转发给 F 构造函数的参数。
 /// @return 创建完成的 Work、ResultSlot 和内部 callable 引用。
 /// @note 本函数只创建节点，不启动任务；不要求 F 可复制或可移动。
-/// @warning 对象销毁或被替换后，返回的引用失效。
+/// @warning 对象销毁后，返回的引用失效。
 template <typename F, typename... Args>
     requires (std::same_as<F, std::decay_t<F>> && runtime_invocable<F> && std::constructible_from<F, Args&&...>)
 [[nodiscard]] std::tuple<Work*, ResultSlot<runtime_return_t<F>>*, F&> make_async_task_runtime_object(Executor& executor, Args&&... args) {
@@ -862,7 +862,7 @@ template <typename F, typename... Args>
 /// @param args 完美转发给 F 构造函数的参数。
 /// @return 创建完成的 Work、ResultSlot 和内部 callable 引用。
 /// @note 本函数只创建节点，不启动任务；不要求 F 可复制或可移动。
-/// @warning 对象销毁或被替换后，返回的引用失效。
+/// @warning 对象销毁后，返回的引用失效。
 template <typename F, typename... Args>
     requires (std::same_as<F, std::decay_t<F>> && subflow_invocable<F> && std::constructible_from<F, Args&&...>)
 [[nodiscard]] std::tuple<Work*, ResultSlot<subflow_return_t<F>>*, F&> make_async_task_subflow_object(Executor& executor, Args&&... args) {
@@ -887,7 +887,7 @@ template <typename F, typename... Args>
 /// @param args 完美转发给 F 构造函数的参数。
 /// @return 创建完成的 Work、ResultSlot 和内部 callable 引用。
 /// @note 不创建 F 临时对象，不要求 F 可复制或可移动。
-/// @warning 对象销毁或被替换后，返回的引用失效。
+/// @warning 对象销毁后，返回的引用失效。
 template <typename F, typename... Args>
     requires (std::same_as<F, std::decay_t<F>> && coro_invocable<F> && std::constructible_from<F, Args&&...>)
 [[nodiscard]] std::tuple<Work*, ResultSlot<coro_result_t<F>>*, F&> make_async_task_coro_object(Executor& executor, Args&&... args) {
@@ -920,7 +920,7 @@ template <typename F, typename... Args>
 /// @return 创建完成的 Work、ResultSlot<void> 和内部 Graph holder 引用。
 /// @note 本函数只创建节点，不启动任务；不创建 Gh 临时对象。
 /// @note 不要求 Gh 可复制或可移动。
-/// @warning 对象销毁或被替换后，返回的引用失效。
+/// @warning 对象销毁后，返回的引用失效。
 template <typename Gh, module_predicate P, callback C, typename... Args>
     requires (std::same_as<Gh, std::decay_t<Gh>> && mutable_graph_holder<Gh> && capturable<P, C> && std::constructible_from<Gh, Args&&...>)
 [[nodiscard]] std::tuple<Work*, ResultSlot<void>*, Gh&> make_async_task_module_object(Executor& executor, P&& pred, C&& callback, Args&&... args) {

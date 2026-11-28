@@ -37,7 +37,10 @@ namespace tfl {
 ///
 /// @note TaskObject 不增加额外业务对象存储，也不要求 F 可复制或可移动。
 /// @note 继承自 Task 的图结构、名称、Semaphore、Observer 等操作仍作用于同一 Work。
-/// @warning 节点销毁、Payload 被替换或内部业务对象被重新构造后，`m_object` 立即失效。
+/// @note 节点的执行体及业务对象存储在创建时确定，
+///       框架不会在节点生命周期内重新绑定 Payload。
+/// @warning 节点销毁或内部业务对象生命周期结束后，
+///          `m_object` 立即失效。
 /// @warning `object()` 不执行任何同步；不得与任务执行对同一业务对象发生未同步的数据访问。
 /// @warning 不得通过 Task 基类引用重新绑定当前句柄，否则基类 Work 指针与
 ///          `m_object` 可能指向不同节点。

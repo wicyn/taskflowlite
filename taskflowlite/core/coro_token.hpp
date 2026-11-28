@@ -47,27 +47,27 @@ public:
     [[nodiscard]] bool stop_requested() const noexcept;
 
 private:
-    explicit CoroToken(std::weak_ptr<Coro> coro) noexcept;
+    explicit CoroToken(std::weak_ptr<Coro> token) noexcept;
 
-    std::weak_ptr<Coro> m_coro;
+    std::weak_ptr<Coro> m_token;
 };
 
 // ============================================================================
 // CoroToken 实现
 // ============================================================================
 
-inline CoroToken::CoroToken(std::weak_ptr<Coro> coro) noexcept
-    : m_coro{std::move(coro)} {}
+inline CoroToken::CoroToken(std::weak_ptr<Coro> token) noexcept
+    : m_token{std::move(token)} {}
 
 inline bool CoroToken::resume() noexcept {
-    if (auto coro = m_coro.lock()) {
+    if (auto coro = m_token.lock()) {
         return coro->resume();
     }
     return false;
 }
 
 inline bool CoroToken::stop_requested() const noexcept {
-    if (auto coro = m_coro.lock()) {
+    if (auto coro = m_token.lock()) {
         return coro->stop_requested();
     }
     return true;

@@ -279,6 +279,8 @@ public:
 
     /// @brief 将全部后继加入激活集合。
     /// @return `*this`，用于链式调用。
+    /// @note 已激活全部后继时直接返回，保留当前目标顺序，时间复杂度为 O(1)。
+    ///       否则按后继列表顺序重新赋值，时间复杂度为 O(n)。
     MultiJump& select_all();
 
     /// @brief 清空激活集合。
@@ -378,10 +380,12 @@ inline MultiJump& MultiJump::unselect(Is... indices) noexcept {
 }
 
 inline MultiJump& MultiJump::select_all() {
-    const std::size_t sz = Base::work().m_num_successors;
-    for (std::size_t i = 0; i < sz; ++i) {
-        _insert(Base::work().m_edges[i]);
+    const auto successors = Base::work()._successors();
+
+    if (m_targets.size() != successors.size()) {
+        m_targets.assign_range(successors);
     }
+
     return *this;
 }
 

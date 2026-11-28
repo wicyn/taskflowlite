@@ -42,7 +42,8 @@ concept CoroOperation = requires(std::remove_reference_t<A>& op, CoroToken token
 /// 框架保存当前 Coroutine 的恢复句柄并维护挂起状态。
 /// 自定义操作通过 CoroToken 提交恢复请求，不直接访问 Coro。
 ///
-/// await_suspend() 先登记挂起，再启动自定义操作。
+/// Token 控制块延迟到 await_suspend() 创建，立即就绪路径不分配控制块。
+/// await_suspend() 先创建控制块，再登记挂起并启动自定义操作。
 /// 操作返回 false 或抛异常时，撤销挂起登记。
 /// 操作返回 true 后完成交接：提前通知已到达时直接继续，否则置位 Invoker 返回标志。
 ///
@@ -54,10 +55,11 @@ class CoroAwaiter final {
     static_assert(CoroOperation<A>, "CoroAwaiter requires a valid CoroOperation");
 
 public:
-    /// @brief 绑定当前 Coroutine 并保存自定义操作。
-    explicit CoroAwaiter(Coro& coro, A&& op);
+    /// @brief 绑定当前 Coroutine 并保存自定义操作，不创建 Token 控制块。
+    explicit CoroAwaiter(Coro& coro, A&& op)
+        noexcept(std::is_nothrow_constructible_v<A, A&&>);
 
-    /// @brief 先使 Token 控制块失效，再销毁自定义操作。
+    /// @brief 在销毁自定义操作前释放 Token 控制块的持有权。
     ~CoroAwaiter() noexcept;
 
     CoroAwaiter(const CoroAwaiter&) = delete;
@@ -67,10 +69,11 @@ public:
     /// @return 已就绪时返回 true，直接执行 await_resume()。
     [[nodiscard]] constexpr bool await_ready() noexcept(noexcept(m_op.await_ready()));
 
-    /// @brief 保存当前 Coroutine 恢复句柄并启动自定义异步操作。
+    /// @brief 创建 Token 控制块、登记挂起并启动自定义异步操作。
     /// @param handle 当前正在挂起的 Coroutine 句柄。
     /// @return true 表示挂起，false 表示继续执行。
-    /// @throws 自定义操作启动时抛出的异常。
+    /// @throws std::bad_alloc Token 控制块分配失败。
+    /// @throws ... 自定义操作启动时抛出的异常。
     [[nodiscard]] bool await_suspend(std::coroutine_handle<> handle);
 
     /// @brief 获取自定义操作的完成结果。
@@ -78,8 +81,9 @@ public:
     constexpr decltype(auto) await_resume() noexcept(noexcept(m_op.await_resume()));
 
 private:
-    std::shared_ptr<Coro> m_coro;
-    A m_op;
+    Coro& m_coro;                   ///< 非拥有的 Coroutine 执行上下文。
+    std::shared_ptr<Coro> m_token;  ///< 挂起时延迟创建的 Token 控制块持有者。
+    A m_op;                        ///< 自定义操作。
 };
 
 // ============================================================================
@@ -88,12 +92,13 @@ private:
 
 template <typename A>
 inline CoroAwaiter<A>::CoroAwaiter(Coro& coro, A&& op)
-    : m_coro{std::addressof(coro), [](Coro*) noexcept {}}
-    , m_op{std::forward<A>(op)} {}
+    noexcept(std::is_nothrow_constructible_v<A, A&&>)
+    : m_coro{coro}
+    , m_op(std::forward<A>(op)) {}
 
 template <typename A>
 inline CoroAwaiter<A>::~CoroAwaiter() noexcept {
-    m_coro.reset();
+    m_token.reset();
 }
 
 template <typename A>
@@ -103,18 +108,24 @@ inline constexpr bool CoroAwaiter<A>::await_ready() noexcept(noexcept(m_op.await
 
 template <typename A>
 inline bool CoroAwaiter<A>::await_suspend(std::coroutine_handle<> handle) {
-    m_coro->_prepare_suspend(handle);
+    TFL_ASSERT(!m_token);
+
+    // 在登记挂起前创建 Token 控制块，分配失败时不改变 Coroutine 状态。
+    m_token = std::shared_ptr<Coro>{std::addressof(m_coro), [](Coro*) noexcept {}};
+
+    m_coro._prepare_suspend(handle);
+
     TFL_TRY {
-        if (!m_op.await_suspend(CoroToken{m_coro})) {
-            m_coro->_cancel_suspend();
+        if (!m_op.await_suspend(CoroToken{m_token})) {
+            m_coro._cancel_suspend();
             return false;
         }
     } TFL_CATCH_ALL {
-        m_coro->_cancel_suspend();
+        m_coro._cancel_suspend();
         TFL_RETHROW();
     }
 
-    return m_coro->_commit_suspend();
+    return m_coro._commit_suspend();
 }
 
 template <typename A>

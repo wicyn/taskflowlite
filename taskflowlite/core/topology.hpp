@@ -172,12 +172,12 @@ private:
 
     /// @brief 查询当前 Topology 的状态是否为 Running。
     [[nodiscard]] TFL_FORCE_INLINE bool _is_running() const noexcept {
-        return Control::status(m_control.load(std::memory_order_relaxed)) == Control::Status::Running;
+        return Control::status(m_control.load(std::memory_order_acquire)) == Control::Status::Running;
     }
 
     /// @brief 查询当前 Topology 的状态是否为 Finished。
     [[nodiscard]] TFL_FORCE_INLINE bool _is_finished() const noexcept {
-        return Control::status(m_control.load(std::memory_order_relaxed)) == Control::Status::Finished;
+        return Control::status(m_control.load(std::memory_order_acquire)) == Control::Status::Finished;
     }
 
     /// @brief 返回当前 Topology 强引用计数的瞬时快照。
@@ -189,7 +189,7 @@ private:
     /// @pre 当前不存在需要通过动态依赖锁协议协调的并发状态迁移。
     TFL_FORCE_INLINE void _set_running() noexcept {
         auto value = m_control.load(std::memory_order_relaxed);
-        m_control.store(Control::set_status(value, Control::Status::Running), std::memory_order_relaxed);
+        m_control.store(Control::set_status(value, Control::Status::Running), std::memory_order_release);
     }
 
     /// @brief 将当前 Topology 状态发布为 Finished 并唤醒全部等待线程。

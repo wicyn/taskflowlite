@@ -16,21 +16,23 @@
 #include <cstdint>
 #include <cstring>
 #include <exception>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <optional>
 #include <ostream>
 #include <span>
 #include <stack>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <type_traits>
 #include <unordered_set>
 #include <utility>
 #include <vector>
-#include <functional>
 
 #include "enums.hpp"
 #include "topology.hpp"
@@ -42,6 +44,7 @@
 #include "object_pool.hpp"
 #include "macros.hpp"
 #include "traits.hpp"
+
 namespace tfl {
 
 /// @brief 表示调度器执行的一个任务节点及其静态关系、运行状态和执行载荷。
@@ -49,7 +52,8 @@ namespace tfl {
 /// `Work` 按值拥有 Payload、边表、名称以及按需创建的信号量/观察者描述，
 /// 非拥有地引用相邻 Work、所属 Graph、父 Work 和 Topology。具体 callable 与执行语义由 Payload 中的 Invoker 提供。
 ///
-/// @note 类型不可复制或移动；静态图关系在构建期修改，执行期间仅允许按调度协议更新运行期状态。
+/// @note 类型不可默认构造、复制或移动；执行体及其类型在构造时确定，生命周期内不可重绑定。
+/// @note 静态图关系在构建期修改，执行期间仅允许按调度协议更新运行期状态。
 /// @warning Work 的存储来源必须与销毁路径匹配；栈上 AnchorWork 不得交给 `destroy_work()` 回收。
 class Work : public Immovable<Work> {
 
@@ -72,8 +76,11 @@ class Work : public Immovable<Work> {
     friend class TaskGroup;
     friend class FlowBuilder;
     friend class SharedWorkStack;
+
     template <typename> friend class AsyncFuture;
     template <typename> friend class AsyncTask;
+    template <bool>     friend class AnchorWork;
+
     TFL_WORK_SUBCLASS_FRIENDS;
 
 public:
@@ -114,7 +121,6 @@ public:
         static constexpr type JOIN_WEIGHT_MAX = JOIN_WEIGHT_MASK;
     };
 
-
     /// @brief Work 自身需要原子并发访问的控制标志位。
     ///
     /// 保存可能由多个 Worker 并发读取或修改的异常锚点、异常传播/归档状态，
@@ -145,7 +151,7 @@ public:
         /// @brief 当前配置下所有原子控制标志位。
         static constexpr type FLAG_MASK = EXPLICIT_ANCHOR | EXCEPTION | EXCEPTION_CAUGHT | EXECUTION;
 #else
-    /// @brief 当前配置下所有原子控制标志位。
+        /// @brief 当前配置下所有原子控制标志位。
         static constexpr type FLAG_MASK = EXPLICIT_ANCHOR | EXCEPTION | EXCEPTION_CAUGHT;
 #endif
     };
@@ -186,7 +192,10 @@ public:
         }
     };
 
-
+    /// @brief 按值拥有唯一 Invoker 的不可重绑定类型擦除存储。
+    ///
+    /// 小对象直接构造在内联缓冲区中；尺寸或对齐超出限制时使用堆存储。
+    /// 存储策略由 Invoker 类型在编译期确定，执行与销毁均无需运行时存储类型判断。
     class Payload : public Immovable<Payload> {
         using Invoke = void (*)(Payload&, Work&, Worker&, Executor&, Work*&) noexcept;
 
@@ -197,39 +206,50 @@ public:
         };
 
         static constexpr std::size_t k_size = TFL_WORK_PAYLOAD_SIZE;
-        static constexpr std::size_t k_buffer_size = k_size - sizeof(Invoke) - sizeof(const Operations*);
-        static_assert(k_buffer_size >= sizeof(void*));
+        static constexpr std::size_t k_header_size = sizeof(Invoke) + sizeof(const Operations*);
+        static constexpr std::size_t k_min_size = k_header_size + sizeof(void*);
+
+        static_assert(k_size >= k_min_size, "TFL_WORK_PAYLOAD_SIZE is too small.");
+
+        // 非法配置由上面的断言诊断，避免无符号下溢形成巨大数组。
+        static constexpr std::size_t k_buffer_size = k_size >= k_min_size ? k_size - k_header_size : sizeof(void*);
+
     public:
-        Payload() noexcept = default;
+        Payload() = delete;
 
         template <typename T>
         static constexpr bool uses_heap = sizeof(T) > k_buffer_size || alignof(T) > alignof(std::max_align_t);
 
         template <typename T>
         static constexpr bool valid_type = std::is_nothrow_destructible_v<T> &&
-                                           requires(T& payload, const T& const_payload, Work& work, Worker& worker, Executor& executor, Work*& cache, std::ostream& os) {
-                                               { payload.invoke(work, worker, executor, cache) } -> std::same_as<void>;
-                                               { const_payload.dump(std::as_const(work), os) } -> std::same_as<void>;
-                                               { T::TYPE } -> std::convertible_to<TaskType>;
-                                               { T::PROPERTIES } -> std::convertible_to<Properties::type>;
-                                               { T::CONTROL } -> std::convertible_to<Control::type>;
-                                           };
+            requires(T& payload,
+                     const T& const_payload,
+                     Work& work,
+                     Worker& worker,
+                     Executor& executor,
+                     Work*& cache,
+                     std::ostream& os) {
+                { payload.invoke(work, worker, executor, cache) } noexcept -> std::same_as<void>;
+                { const_payload.dump(std::as_const(work), os) } -> std::same_as<void>;
+                { T::TYPE } -> std::convertible_to<TaskType>;
+                { T::PROPERTIES } -> std::convertible_to<Properties::type>;
+                { T::CONTROL } -> std::convertible_to<Control::type>;
+            };
+
         template <typename T, typename... Args>
             requires (valid_type<T> && std::constructible_from<T, Args&&...>)
-        explicit Payload(std::in_place_type_t<T>, Args&&... args) noexcept(noexcept(_construct<T>(std::forward<Args>(args)...))) {
-            _construct<T>(std::forward<Args>(args)...);
+        explicit Payload(std::in_place_type_t<T>, Args&&... args) noexcept(!uses_heap<T> && std::is_nothrow_constructible_v<T, Args&&...>)
+            : m_invoke{&_invoke<T>}
+            , m_operations{std::addressof(operations<T>)} {
+            if constexpr (uses_heap<T>) {
+                _set_large_ptr(::new T(std::forward<Args>(args)...));
+            } else {
+                std::construct_at(reinterpret_cast<T*>(m_buffer), std::forward<Args>(args)...);
+            }
         }
 
         ~Payload() noexcept {
-            reset();
-        }
-
-        template <typename T, typename... Args>
-            requires (valid_type<T> && std::constructible_from<T, Args&&...>)
-        T* emplace(Args&&... args) noexcept(noexcept(_construct<T>(std::forward<Args>(args)...))) {
-            reset();
-            _construct<T>(std::forward<Args>(args)...);
-            return _target<T>();
+            m_operations->destroy(*this);
         }
 
         template <typename T>
@@ -261,40 +281,7 @@ public:
             return m_operations->type;
         }
 
-        void reset() noexcept {
-            const Operations* operations = m_operations;
-
-            if (operations) {
-                m_invoke = nullptr;
-                operations->destroy(*this);
-                m_operations = nullptr;
-            }
-        }
-
-        [[nodiscard]] bool empty() const noexcept {
-            return m_invoke == nullptr;
-        }
-
-        [[nodiscard]] explicit operator bool() const noexcept {
-            return m_invoke != nullptr;
-        }
-
     private:
-
-        template <typename T, typename... Args>
-            requires (valid_type<T> && std::constructible_from<T, Args&&...>)
-        void _construct(Args&&... args) noexcept(!uses_heap<T> && std::is_nothrow_constructible_v<T, Args&&...>) {
-            if constexpr (uses_heap<T>) {
-                T* pointer = ::new T(std::forward<Args>(args)...);
-                _set_large_ptr(pointer);
-            } else {
-                std::construct_at(reinterpret_cast<T*>(m_buffer), std::forward<Args>(args)...);
-            }
-
-            m_operations = std::addressof(operations<T>);
-            m_invoke = &_invoke<T>;
-        }
-
         template <typename T>
         [[nodiscard]] T* _small_ptr() noexcept {
             return std::launder(reinterpret_cast<T*>(m_buffer));
@@ -368,20 +355,22 @@ public:
             static_cast<TaskType>(T::TYPE)
         };
 
-        Invoke m_invoke{nullptr};
-        const Operations* m_operations{nullptr};
+        const Invoke m_invoke;
+        const Operations* const m_operations;
         alignas(std::max_align_t) std::byte m_buffer[k_buffer_size];
     };
 
 public:
 
-    /// @brief 默认构造一个尚未安装 Payload、未绑定 Graph/Topology 的空 Work。
-    Work() = default;
-
+    /// @brief Work 必须在构造时安装有效 Invoker，不允许空节点。
+    Work() = delete;
 
     template <typename Invoker, typename... Args>
         requires (Payload::template valid_type<Invoker> && std::constructible_from<Invoker, Args&&...>)
     explicit Work(std::in_place_type_t<Invoker>, const Graph* graph, Args&&... args)
+        noexcept(std::is_nothrow_constructible_v<Payload, std::in_place_type_t<Invoker>, Args&&...> &&
+                 noexcept(Properties::type{Invoker::PROPERTIES}) &&
+                 noexcept(Control::type{Invoker::CONTROL}))
         : m_payload{std::in_place_type<Invoker>, std::forward<Args>(args)...}
         , m_properties{Invoker::PROPERTIES}
         , m_control{Invoker::CONTROL}
@@ -396,6 +385,9 @@ public:
                      { invoker.get_topology() } noexcept -> std::same_as<Topology*>;
                  })
     explicit Work(std::in_place_type_t<Invoker>, Work* parent, Args&&... args)
+        noexcept(std::is_nothrow_constructible_v<Payload, std::in_place_type_t<Invoker>, Args&&...> &&
+                 noexcept(Properties::type{Invoker::PROPERTIES}) &&
+                 noexcept(Control::type{Invoker::CONTROL}))
         : m_payload{std::in_place_type<Invoker>, std::forward<Args>(args)...}
         , m_parent{parent}
         , m_properties{Invoker::PROPERTIES}
@@ -406,33 +398,6 @@ public:
     }
 
     ~Work() noexcept = default;
-
-    /// @brief 替换当前 Payload 为指定 Invoker，并同步该 Invoker 声明的节点语义。
-    ///
-    /// Payload 构造成功后，以 `T::PROPERTIES` 和 `T::CONTROL`
-    /// 重置节点属性和原子控制初值；若 T 提供 `get_topology()`，
-    /// 同时把 `m_topology` 重新绑定到该 Invoker 暴露的 Topology。
-    ///
-    /// @tparam T 要存入 Payload 的具体 Invoker 类型。
-    /// @param args 完美转发给 Invoker 构造函数的参数。
-    /// @return 新构造并安装到 Payload 中的 Invoker 引用。
-    template <typename T, typename... Args>
-        requires (Payload::template valid_type<T> && std::constructible_from<T, Args&&...>)
-    T& emplace(Args&&... args) noexcept(noexcept(m_payload.template emplace<T>(std::forward<Args>(args)...))) {
-        T& payload = *m_payload.template emplace<T>(std::forward<Args>(args)...);
-
-        if constexpr (requires(T& value) {
-                          { value.get_topology() } noexcept -> std::same_as<Topology*>;
-                      }) {
-            m_topology = payload.get_topology();
-        }
-
-        m_properties = T::PROPERTIES;
-        m_control.store(T::CONTROL, std::memory_order_relaxed);
-        m_exception_ptr = nullptr;
-
-        return payload;
-    }
 
     template <typename T>
         requires Payload::template valid_type<T>
@@ -458,14 +423,6 @@ public:
         return m_payload.type();
     }
 
-    [[nodiscard]] bool empty() const noexcept {
-        return m_payload.empty();
-    }
-
-    [[nodiscard]] explicit operator bool() const noexcept {
-        return static_cast<bool>(m_payload);
-    }
-
 private:
     Payload m_payload;
 
@@ -483,7 +440,6 @@ private:
     std::exception_ptr                  m_exception_ptr{nullptr};           ///< 当前 Work 获得异常归档权后保存的异常；由完成同步保证读取可见性。
     const Graph*                        m_graph{nullptr};                   ///< 非拥有的静态物理 Graph；仅静态图节点绑定，独立异步 Work 通常为空。
     std::unique_ptr<std::string>        m_name;                             ///< 按需分配的节点名称；仅用于调试、诊断和 D2 可视化。
-
 
     /// @brief 设置当前 Work 的调试名称.
     ///
@@ -777,7 +733,7 @@ private:
 
     /// @brief 获取 `m_edges` 中前驱后缀的只读 span 视图。
     ///
-    /// @return 指向当前前驱区间的非拥有只读 span；未创建 SemaphoreData 时返回空视图。
+    /// @return 指向当前前驱区间的非拥有只读 span；没有前驱时返回空视图。
     /// @note 返回视图仅在 `m_edges` 未发生重新分配、插入、删除或销毁期间有效。
     [[nodiscard]] std::span<Work* const> _predecessors() const noexcept {
         return {m_edges.data() + m_num_successors, m_edges.size() - m_num_successors};
@@ -946,14 +902,12 @@ private:
     // ---- 观察者执行前/后通知 ----
     /// @brief 在 callable 正式执行前依次通知当前 Work 注册的全部观察者。
     ///
-    /// 单个观察者抛出的异常会被捕获并进入当前 Work 的统一异常归档流程，
-    /// 不影响后续观察者继续接收 before 通知。
+    /// 观察者回调必须满足 noexcept；观察者内部异常由其自身处理。
     TFL_FORCE_INLINE void _notify_before(Worker& wr) noexcept;
 
     /// @brief 在 callable 执行结束后依次通知当前 Work 注册的全部观察者。
     ///
-    /// 单个观察者抛出的异常会被捕获并进入当前 Work 的统一异常归档流程，
-    /// 不影响后续观察者继续接收 after 通知。
+    /// 观察者回调必须满足 noexcept；观察者内部异常由其自身处理。
     TFL_FORCE_INLINE void _notify_after(Worker& wr) noexcept;
 
     // ---- 静态图双向边表维护 ----
@@ -1031,7 +985,6 @@ private:
     /// @post 当前 Work 原有前驱关系保持不变。
     void _clear_successors() noexcept;
 
-
     // ---- 异步动态依赖登记与异常回滚 ----
 
     /// @brief 将当前异步 Work 登记为一组前驱的动态后继，并修正尚未满足的依赖数量。
@@ -1061,7 +1014,6 @@ private:
     template <std::forward_iterator I, std::sentinel_for<I> S>
         requires std::convertible_to<std::iter_reference_t<I>, Work*>
     TFL_NOINLINE TFL_COLD void _rollback_async_dependencies(I first, I processed_end, S last) noexcept;
-
 
     // ---- 静态图建边合法性与无 Jump 路径检测 ----
 
@@ -1094,7 +1046,6 @@ private:
     /// @note 本函数只负责检查，不修改任何边表。
     [[nodiscard]] std::optional<std::string_view> _can_precede(Work* target) const;
 };
-
 
 inline void Work::_erase_successor_at(std::size_t idx) noexcept {
     TFL_ASSERT(idx < m_num_successors);
@@ -1283,7 +1234,7 @@ inline std::optional<std::string_view> Work::_can_precede(Work* const target) co
     // 自环只对 Jump / MultiJump 类型开放。
     if (target == this) {
         if (!this_is_jump) {
-            return std::string_view{"invalid topology: self-loops are propertiesly allowed for jump-type nodes"};
+            return std::string_view{"invalid topology: self-loops are only allowed for jump-type nodes"};
         }
         return std::nullopt;
     }
@@ -1313,7 +1264,6 @@ inline bool Work::_has_path_without_jump(const Work* from, const Work* to) const
     dfs_stack.push(from);
     visited.insert(from);
 
-
     while (!dfs_stack.empty()) {
         const Work* curr = dfs_stack.top();
         dfs_stack.pop();
@@ -1336,7 +1286,6 @@ inline bool Work::_has_path_without_jump(const Work* from, const Work* to) const
 
 inline void Work::_acquire(Semaphore* sem, std::size_t count) {
     if (!sem) TFL_THROW(Exception("cannot acquire null semaphore."));
-    if (count == 0) return;
 
     auto& acquires = _ensure_semaphore_data().acquires;
 
@@ -1356,7 +1305,6 @@ inline void Work::_acquire(Semaphore* sem, std::size_t count) {
 
 inline void Work::_release(Semaphore* sem, std::size_t count) {
     if (!sem) TFL_THROW(Exception("cannot release null semaphore."));
-    if (count == 0) return;
 
     auto& sd = _ensure_semaphore_data();
 
@@ -1426,7 +1374,9 @@ TFL_FORCE_INLINE bool Work::_try_acquire_semaphores(Work*& cache, Work*& first, 
     for (std::size_t i = 0; i < acquires.size(); ++i) {
         const auto& req = acquires[i];
         TFL_ASSERT(req.sem);
-        TFL_ASSERT(req.count != 0);
+        if (req.count == 0) {
+            continue;
+        }
 
         Semaphore& sem = *req.sem;
         if (sem._try_acquire(req.count)) {
@@ -1465,9 +1415,10 @@ TFL_FORCE_INLINE void Work::_release_semaphores(Work*& first, Work*& last) noexc
 
     for (const auto& req : m_semaphores->releases) {
         TFL_ASSERT(req.sem);
-        TFL_ASSERT(req.count != 0);
 
-        req.sem->_release(first, last, req.count);
+        if (req.count != 0) [[likely]] {
+            req.sem->_release(first, last, req.count);
+        }
     }
 }
 
@@ -1491,7 +1442,6 @@ TFL_FORCE_INLINE void Work::_notify_after(Worker& wr) noexcept {
 
 inline void Semaphore::_release(Work*& out_first, Work*& out_last, std::size_t count) noexcept {
     TFL_ASSERT((out_first == nullptr) == (out_last == nullptr));
-    TFL_ASSERT(count != 0);
 
     std::lock_guard lock{m_lock};
 
@@ -1551,6 +1501,7 @@ inline void Semaphore::_release(Work*& out_first, Work*& out_last, std::size_t c
 ///
 /// @tparam Preempted 是否在完成后恢复当前锚点。
 /// @note 对象由调用栈直接管理，绝不能通过 destroy_work() 或 Work 对象池回收。
+/// @note Invoker 必须适配 Payload 的内联缓冲区，确保锚点构造不发生堆分配。
 template <bool Preempted = false>
 class AnchorWork final : public Work {
     using EmptyCallback = decltype([]() noexcept {});
@@ -1559,8 +1510,10 @@ class AnchorWork final : public Work {
     static constexpr bool contextual_callback = std::is_nothrow_invocable_v<C&, Work&, Worker&, Executor&, Work*&>;
 
     template <typename C>
-    static constexpr bool valid_callback = std::is_nothrow_constructible_v<std::decay_t<C>, C&&> &&
-                                           (contextual_callback<std::decay_t<C>> || std::is_nothrow_invocable_v<std::decay_t<C>&>);
+    static constexpr bool valid_callback =
+        std::is_nothrow_destructible_v<std::decay_t<C>> &&
+        std::is_nothrow_constructible_v<std::decay_t<C>, C&&> &&
+        (contextual_callback<std::decay_t<C>> || std::is_nothrow_invocable_v<std::decay_t<C>&>);
 
     template <typename C>
     class Invoker final : public TopologyStorage {
@@ -1574,7 +1527,10 @@ class AnchorWork final : public Work {
         template <typename F>
         explicit Invoker(Executor& executor, Topology* parent_topology, F&& callback) noexcept
             : TopologyStorage{executor, parent_topology}
-            , m_callback(std::forward<F>(callback)) {}
+            , m_callback(std::forward<F>(callback)) {
+            static_assert(!Work::Payload::template uses_heap<Invoker<C>>,
+                          "AnchorWork Invoker must fit in the inline payload buffer.");
+        }
 
         void invoke(Work& work, Worker& worker, Executor& executor, Work*& cache) noexcept {
             if constexpr (Preempted) {
@@ -1622,7 +1578,6 @@ inline ObjectPool<Work, 32, 64, WorkPoolHead> work_pool;
 }  // namespace detail
 
 #endif
-
 
 // ============================================================================
 // Work Lifetime：统一创建/销毁入口

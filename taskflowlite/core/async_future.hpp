@@ -372,6 +372,10 @@ void AsyncFuture<R>::dump(std::ostream& stream, Direction direction) const {
         TFL_THROW(Exception{"AsyncFuture::dump: no associated task."});
     }
 
+    if (!done()) [[unlikely]] {
+        TFL_THROW(Exception{"AsyncFuture::dump: task has not finished."});
+    }
+
     stream << "direction: " << to_string(direction) << "\n\n";
     m_work->dump(stream);
     stream << '\n';

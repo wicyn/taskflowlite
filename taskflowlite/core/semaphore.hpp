@@ -148,8 +148,6 @@ inline Semaphore::Semaphore(std::size_t max_value, std::size_t current_value, st
 }
 
 TFL_FORCE_INLINE bool Semaphore::_try_acquire(std::size_t count) noexcept {
-    TFL_ASSERT(count != 0);
-
     std::lock_guard lock{m_lock};
     TFL_ASSERT(m_value <= m_max_value);
 
