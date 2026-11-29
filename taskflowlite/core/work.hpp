@@ -1567,13 +1567,7 @@ public:
 
 namespace detail {
 
-using WorkPoolHead = std::conditional_t<
-    std::atomic<TaggedHead128>::is_always_lock_free,
-    TaggedHead128,
-    TaggedHead64<>
-    >;
-
-inline ObjectPool<Work, 32, 64, WorkPoolHead> work_pool;
+inline ObjectPool<Work, 32, 64> work_pool;
 
 }  // namespace detail
 

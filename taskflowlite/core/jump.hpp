@@ -293,9 +293,12 @@ public:
     MultiJump& reset() noexcept;
 
     /// @brief 将所有使谓词返回 true 的后继加入激活集合。
-    /// @tparam Pred 接受 `TaskView` 并返回 bool 的谓词类型。
+    /// @tparam Pred 接受 TaskView 并返回 bool 的谓词类型。
     /// @param pred 用于测试后继的谓词。
-    /// @return `*this`，用于链式调用。
+    /// @return *this，用于链式调用。
+    /// @note 当前激活集合为空时直接追加匹配目标，时间复杂度为 O(n)。
+    /// @note 已有激活目标时保持追加及去重语义。
+    /// @pre 谓词不得在调用期间修改当前对象的激活集合。
     template <typename Pred>
         requires std::invocable<Pred&, TaskView> && std::same_as<std::invoke_result_t<Pred&, TaskView>, bool>
     MultiJump& select_if(Pred&& pred);
@@ -402,12 +405,21 @@ inline MultiJump& MultiJump::reset() noexcept {
 template <typename Pred>
     requires std::invocable<Pred&, TaskView> && std::same_as<std::invoke_result_t<Pred&, TaskView>, bool>
 inline MultiJump& MultiJump::select_if(Pred&& pred) {
-    const std::size_t sz = Base::work().m_num_successors;
-    for (std::size_t i = 0; i < sz; ++i) {
-        if (std::invoke(pred, TaskView{*Base::work().m_edges[i]})) {
-            _insert(Base::work().m_edges[i]);
+    const auto successors = Base::work()._successors();
+    if (m_targets.empty()) {
+        for (Work* target : successors) {
+            if (std::invoke(pred, TaskView{*target})) {
+                m_targets.push_back(target);
+            }
+        }
+    } else {
+        for (Work* target : successors) {
+            if (std::invoke(pred, TaskView{*target})) {
+                _insert(target);
+            }
         }
     }
+
     return *this;
 }
 

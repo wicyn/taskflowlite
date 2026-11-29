@@ -369,11 +369,7 @@ std::string AsyncFuture<R>::dump(Direction direction) const {
 template <typename R>
 void AsyncFuture<R>::dump(std::ostream& stream, Direction direction) const {
     if (!m_work) [[unlikely]] {
-        TFL_THROW(Exception{"AsyncFuture::dump: no associated task."});
-    }
-
-    if (!done()) [[unlikely]] {
-        TFL_THROW(Exception{"AsyncFuture::dump: task has not finished."});
+        return;
     }
 
     stream << "direction: " << to_string(direction) << "\n\n";

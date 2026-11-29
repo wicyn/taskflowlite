@@ -28,14 +28,18 @@ namespace tfl {
 /// await_suspend() 返回 true 表示挂起，false 表示继续执行。
 /// 三个接口均允许抛异常。
 ///
+/// @note 操作对象以左值形式调用，CoroToken 以右值形式传入。
+/// @note 按值保存的操作对象必须满足不抛异常析构要求；
+///       引用类型不由 CoroAwaiter 负责销毁。
 /// @warning await_suspend() 返回 false 或抛异常时，不得留下有效的恢复回调，
 ///          也不得已经提交恢复通知。
 template <typename A>
-concept CoroOperation = requires(std::remove_reference_t<A>& op, CoroToken token) {
-    { op.await_ready() } -> std::same_as<bool>;
-    { op.await_suspend(token) } -> std::same_as<bool>;
-    op.await_resume();
-};
+concept CoroOperation = (std::is_reference_v<A> || std::is_nothrow_destructible_v<A>) &&
+    requires(std::remove_reference_t<A>& op) {
+        { op.await_ready() } -> std::same_as<bool>;
+        { op.await_suspend(std::declval<CoroToken>()) } -> std::same_as<bool>;
+        op.await_resume();
+    };
 
 /// @brief 将 TFL 自定义操作转换为标准 Awaiter。
 ///
