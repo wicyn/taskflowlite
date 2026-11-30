@@ -247,7 +247,7 @@ template <typename Tp, std::size_t cap>
     requires std::is_pointer_v<Tp> && (cap > 1) && ((cap & (cap - 1)) == 0)
 Tp BoundedQueue<Tp, cap>::pop() noexcept {
     std::int64_t const bottom = m_bottom.load(std::memory_order_relaxed) - 1;
-    m_bottom.store(bottom, std::memory_order_relaxed);
+    m_bottom.store(bottom, std::memory_order_release);
     std::atomic_thread_fence(std::memory_order_seq_cst);
 
     std::int64_t top = m_top.load(std::memory_order_relaxed);

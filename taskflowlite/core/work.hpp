@@ -1252,13 +1252,18 @@ inline std::optional<std::string_view> Work::_can_precede(Work* const target) co
 }
 
 inline bool Work::_has_path_without_jump(const Work* from, const Work* to) const {
-    if (!from || !to) return false;
+    if (!from || !to) {
+        return false;
+    }
 
-    // 显式指定 vector 作为 DFS 栈的底层顺序容器。
+    // 目标节点没有后继，不可能形成返回路径。
+    if (from->m_num_successors == 0) {
+        return false;
+    }
+
     std::stack<const Work*, std::vector<const Work*>> dfs_stack;
     std::unordered_set<const Work*> visited;
 
-    // 为常见小图预留访问集合容量；超出后按 unordered_set 规则扩容。
     visited.reserve(64);
 
     dfs_stack.push(from);
@@ -1269,12 +1274,18 @@ inline bool Work::_has_path_without_jump(const Work* from, const Work* to) const
         dfs_stack.pop();
 
         for (const auto* succ : curr->_successors()) {
-            if (succ == to) return true;
+            if (succ == to) {
+                return true;
+            }
 
             const auto st = succ->type();
-            if (st == TaskType::Jump || st == TaskType::MultiJump) continue;
 
-            // 首次访问的节点才进入 DFS；Jump/MultiJump 节点不会继续向后展开。
+            // Jump / MultiJump 不参与严格依赖环检测。
+            if (st == TaskType::Jump || st == TaskType::MultiJump) {
+                continue;
+            }
+
+            // 首次访问的节点才进入 DFS。
             if (visited.insert(succ).second) {
                 dfs_stack.push(succ);
             }
@@ -1367,31 +1378,44 @@ inline void Work::_clear_releases() noexcept {
 
 TFL_FORCE_INLINE bool Work::_try_acquire_semaphores(Work*& cache, Work*& first, Work*& last) noexcept {
     const auto acquires = _acquires();
+
     TFL_ASSERT(!acquires.empty());
     TFL_ASSERT(cache == nullptr);
     TFL_ASSERT((first == nullptr) == (last == nullptr));
 
     for (std::size_t i = 0; i < acquires.size(); ++i) {
         const auto& req = acquires[i];
+
         TFL_ASSERT(req.sem);
+
+        // 零配额请求保留配置，但不参与实际资源获取。
         if (req.count == 0) {
             continue;
         }
 
         Semaphore& sem = *req.sem;
+
         if (sem._try_acquire(req.count)) {
             continue;
         }
 
-        // 先归还已取得的配额，再发布当前 Work，避免重试与本轮回滚重叠。
+        // 先归还本轮已取得的配额，再发布当前 Work，
+        // 避免任务重试与本轮回滚重叠。
+        // 零配额请求未实际获取资源，因此无需回滚。
         for (std::size_t j = i; j > 0; --j) {
             const auto& held = acquires[j - 1];
-            held.sem->_release(first, last, held.count);
+
+            if (held.count != 0) {
+                held.sem->_release(first, last, held.count);
+            }
         }
 
-        // 首次检查失败后可能已有 release。复查与入队共用一把锁，以免错过唤醒。
+        // 首次获取失败后可能已有 release。
+        // 复查与入队共用一把锁，避免错过唤醒。
         std::lock_guard lock{sem.m_lock};
+
         TFL_ASSERT(sem.m_value <= sem.m_max_value);
+
         if (sem.m_value >= req.count) {
             cache = this;
         } else {
@@ -1403,10 +1427,13 @@ TFL_FORCE_INLINE bool Work::_try_acquire_semaphores(Work*& cache, Work*& first, 
             } else {
                 sem.m_waiter_head = this;
             }
+
             sem.m_waiter_tail = this;
         }
+
         return false;
     }
+
     return true;
 }
 
@@ -1529,7 +1556,9 @@ class AnchorWork final : public Work {
             : TopologyStorage{executor, parent_topology}
             , m_callback(std::forward<F>(callback)) {
             static_assert(!Work::Payload::template uses_heap<Invoker<C>>,
-                          "AnchorWork Invoker must fit in the inline payload buffer.");
+                "AnchorWork requires inline payload storage without heap allocation. "
+                "Increase TFL_WORK_PAYLOAD_SIZE or reduce the callback size/alignment."
+                );
         }
 
         void invoke(Work& work, Worker& worker, Executor& executor, Work*& cache) noexcept {
