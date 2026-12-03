@@ -41,9 +41,9 @@
 #include "observer.hpp"
 #include "semaphore.hpp"
 #include "work_storage.hpp"
-#include "object_pool.hpp"
 #include "macros.hpp"
 #include "traits.hpp"
+#include "memory_pool.hpp"
 
 namespace tfl {
 
@@ -848,7 +848,7 @@ private:
     /// @param sem 非拥有的目标 Semaphore。
     /// @param count 每次执行需要一次性取得的配额数量。
     /// @throws Exception sem 为空或同一 Semaphore 已存在于 acquire 列表时抛出。
-    /// @note count == 0 时忽略该请求。
+    /// @note count 为 0 的配置项同样参与查重和遍历，执行时跳过。
     void _acquire(Semaphore* sem, std::size_t count);
 
     /// @brief 添加一条执行后 Semaphore release 请求。
@@ -856,7 +856,7 @@ private:
     /// @param sem 非拥有的目标 Semaphore。
     /// @param count 每次执行完成后需要归还的配额数量。
     /// @throws Exception sem 为空或同一 Semaphore 已存在于 release 列表时抛出。
-    /// @note count == 0 时忽略该请求。
+    /// @note count 为 0 的配置项同样参与查重和遍历，执行时跳过。
     void _release(Semaphore* sem, std::size_t count);
 
     /// @brief 移除指定 Semaphore 的 acquire 请求。
@@ -1589,20 +1589,6 @@ public:
 };
 
 // ============================================================================
-// Work Pool：可选的全局分片 Work 对象池
-// ============================================================================
-
-#if TFL_ENABLE_TASK_POOL
-
-namespace detail {
-
-inline ObjectPool<Work, 32, 64> work_pool;
-
-}  // namespace detail
-
-#endif
-
-// ============================================================================
 // Work Lifetime：统一创建/销毁入口
 // ============================================================================
 
@@ -1610,7 +1596,13 @@ template <typename... Args>
     requires std::constructible_from<Work, Args...>
 [[nodiscard]] TFL_FORCE_INLINE Work* create_work(Args&&... args) {
 #if TFL_ENABLE_TASK_POOL
-    return detail::work_pool.create(std::forward<Args>(args)...);
+    auto return_block = [](void* p) noexcept {
+        DefaultMemoryPool::deallocate<sizeof(Work), alignof(Work)>(p);
+    };
+    std::unique_ptr<void, decltype(return_block)> storage{DefaultMemoryPool::allocate<sizeof(Work), alignof(Work)>()};
+    Work* work = std::construct_at(static_cast<Work*>(storage.get()), std::forward<Args>(args)...);
+    (void)storage.release();
+    return work;
 #else
     return new Work(std::forward<Args>(args)...);
 #endif
@@ -1618,7 +1610,12 @@ template <typename... Args>
 
 TFL_FORCE_INLINE void destroy_work(Work* work) noexcept {
 #if TFL_ENABLE_TASK_POOL
-    detail::work_pool.destroy(work);
+    if (!work) {
+        return;
+    }
+
+    std::destroy_at(work);
+    DefaultMemoryPool::deallocate<sizeof(Work), alignof(Work)>(work);
 #else
     delete work;
 #endif

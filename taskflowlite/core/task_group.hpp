@@ -255,7 +255,7 @@ public:
 
     /// @brief 将一个或多个子图的源节点挂接到本组并立即提交。
     /// @tparam Ghs 满足 mutable_graph_holder concept 的图持有者类型包，至少一个。
-    /// @param ghs 非拥有左值引用；Graph 及其节点必须存活到对应执行结束。
+    /// @param ghs 互不重叠的可变左值图；Graph、节点及借用数据须存活到对应执行结束。
     /// @note 按参数顺序提交，各图可以并发执行；空图或无源节点的图不提交任务。
     /// @note 本函数不等待；需要同步并观察异常时调用 `cowait()`。
     /// @pre 各参数引用不同的 Graph，且这些 Graph 当前未在执行。

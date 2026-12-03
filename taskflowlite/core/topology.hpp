@@ -236,7 +236,7 @@ private:
 
     mutable std::atomic<Control::type>  m_control{Control::NONE}; ///< 原子控制字：停止请求、依赖锁、生命周期状态和引用计数。
     Executor&                           m_executor;               ///< 非拥有引用；构造时绑定，访问期间必须保持有效。
-    Topology*                           m_parent{nullptr};        ///< 父级运行拓扑；非空时持有一份强引用。
+    Topology*                           m_parent{nullptr};        ///< 非拥有的父级运行拓扑，由所属执行作用域保证停止链的访问期。
 };
 
 }  // namespace tfl

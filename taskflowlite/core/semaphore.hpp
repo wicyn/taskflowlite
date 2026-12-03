@@ -60,7 +60,7 @@ public:
     /// @param name 用于诊断、调试和可视化的可选名称。
     Semaphore(std::size_t max_value, std::size_t current_value, std::string name = "");
 
-    /// @brief 获取当前可用配额的线程安全快照。
+    /// @brief 获取此信号量可用配额的线程安全快照；多资源请求回滚前的短暂扣减可见。
     /// @return 当前观察到的可用配额数量。
     /// @note 返回值离开本函数后可能立即因其他任务获取或释放配额而失效。
     [[nodiscard]] std::size_t value() const noexcept;

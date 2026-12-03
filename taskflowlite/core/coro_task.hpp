@@ -13,7 +13,6 @@
 #include <cstddef>
 #include <exception>
 #include <memory>
-#include <limits>
 #include <new>
 #include <type_traits>
 #include <utility>
@@ -21,6 +20,7 @@
 #include "coro.hpp"
 #include "coro_awaiter.hpp"
 #include "forward.hpp"
+#include "memory_pool.hpp"
 #include "result_slot.hpp"
 #include "traits.hpp"
 #include "macros.hpp"
@@ -33,10 +33,9 @@ namespace tfl {
 /// 默认构造、移动、显式回收和结果访问仅供 Coro 与内部 Invoker 使用。
 /// 用户通过协程函数返回 CoroTask；不可手动移动或 _reset() 改变 Frame 的回收顺序。
 /// 子协程只能通过 Coro::call() 对称转移；CoroTask 不提供 operator co_await。
-/// Frame 存储由所属 Coro 的 Stacklet 管理，销毁必须遵循同一 Coro 的 LIFO 顺序。
-/// Frame 的创建和销毁必须在所属 Coro 当前绑定的 Worker 上进行。
+/// Frame 的原始存储由共享内存池管理，挂起和恢复期间保持有效。
 /// CoroTask 可交给 TFL 的 CoroInvoker 管理，外部唤醒只能通过 Coro::resume() 进入 Executor。
-/// @warning 析构保持公开以支持协程返回对象；直接保存返回对象仍须遵守 Frame 的 LIFO 生命周期。
+/// @warning 所属 Coro 和所有借用对象必须覆盖 Frame 的生命周期。
 ///
 /// @tparam R 返回值类型，支持普通对象、左值引用和 void。
 template <typename R = void>
@@ -160,14 +159,8 @@ private:
 
     friend class Coro;
 
-    struct alignas(Stacklet::alignment) FrameHeader {
-        Coro* coro;
-    };
-
-    static_assert(sizeof(FrameHeader) % Stacklet::alignment == 0);
-
     /// @brief 从协程函数参数中查找第一个非 const Coro&。
-    /// @note 协程分配和 Promise 构造收到的参数均为左值；这里只借用查找，不转移参数。
+    /// @note Promise 构造收到的协程参数为左值；这里只借用查找，不转移参数。
     template <typename T, typename... Rest>
     [[nodiscard]] static Coro& _find_coro(T& value, Rest&... rest) noexcept {
         if constexpr (std::same_as<T, Coro>) {
@@ -189,36 +182,36 @@ private:
     };
 
 public:
-    /// @brief 从所属 Coro 的活动 Stacklet 分配 Frame；空间不足时获取新的栈段。
-    /// @pre 所属 Coro 已绑定当前 Worker；根 Frame 也通过该 Worker 获取栈段。
-    template <typename... Args>
-    [[nodiscard]] static void* operator new(std::size_t size, Args&... args) {
-        if (size > std::numeric_limits<std::size_t>::max() - sizeof(FrameHeader)) [[unlikely]] {
-            TFL_THROW(std::bad_alloc{});
-        }
-
-        Coro& coro = _find_coro(args...);
-
-        auto* memory = static_cast<std::byte*>(coro._allocate_frame(size + sizeof(FrameHeader)));
-        ::new (memory) FrameHeader{std::addressof(coro)};
-        return memory + sizeof(FrameHeader);
+    /// @brief 从全局共享内存池申请 Coroutine Frame 的原始存储。
+    /// @note 不依赖协程参数、所属 Coro 或当前 Worker。
+    /// @note 至少满足默认 new 对齐及 Promise 类型的对齐要求；
+    ///       超过默认对齐或最大缓存尺寸时由 MemoryPool 回退系统分配器。
+    [[nodiscard]] static void* operator new(std::size_t size) {
+        return DefaultMemoryPool::allocate(size, alignof(promise_type));
     }
 
-    /// @brief 根据 FrameHeader 找到所属 Coro，并按 LIFO 回退其活动 Stacklet。
-    static void operator delete(void* pointer) noexcept {
-        if (!pointer) {
-            return;
-        }
-
-        auto* header = reinterpret_cast<FrameHeader*>(
-            static_cast<std::byte*>(pointer) - sizeof(FrameHeader));
-
-        header->coro->_deallocate_frame(header);
+    /// @brief 支持传递实际 Frame 对齐的编译器。
+    [[nodiscard]] static void* operator new(std::size_t size, std::align_val_t align) {
+        return DefaultMemoryPool::allocate(size, static_cast<std::size_t>(align));
     }
 
-    static void operator delete(void* pointer, std::size_t) noexcept {
-        operator delete(pointer);
+    /// @brief 根据编译器提供的 Frame 尺寸归还原始存储。
+    /// @note Clang 的 C++20 模式对过对齐 Promise 也会选中对齐版 delete，
+    /// 但只传地址和尺寸。默认实参与该模式的 size-only new 配对。
+#if defined(__clang__)
+    static void operator delete(void* pointer, std::size_t size,
+                                std::align_val_t align = std::align_val_t{alignof(promise_type)}) noexcept {
+        DefaultMemoryPool::deallocate(pointer, size, static_cast<std::size_t>(align));
     }
+#else
+    static void operator delete(void* pointer, std::size_t size) noexcept {
+        operator delete(pointer, size, std::align_val_t{alignof(promise_type)});
+    }
+
+    static void operator delete(void* pointer, std::size_t size, std::align_val_t align) noexcept {
+        DefaultMemoryPool::deallocate(pointer, size, static_cast<std::size_t>(align));
+    }
+#endif
 
     promise_type() = delete;
 

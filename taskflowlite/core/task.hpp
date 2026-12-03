@@ -443,7 +443,7 @@ public:
 
     /// @brief 声明任务执行前需要从指定信号量获取的配额。
     /// @param semaphore 非拥有引用；必须存活到任务执行完毕。
-    /// @param count 配额数；0 表示不添加约束。
+    /// @param count 配额数；0 仍登记该项，执行时跳过，可在构建期通过遍历修改。
     /// @throws Exception 同一信号量已存在于 acquire 列表时抛出。
     Task& acquire(Semaphore& semaphore, std::size_t count);
 
@@ -454,7 +454,7 @@ public:
 
     /// @brief 声明任务执行后需要向指定信号量释放的配额。
     /// @param semaphore 非拥有引用；必须存活到任务执行完毕。
-    /// @param count 配额数；0 表示不添加约束。
+    /// @param count 配额数；0 仍登记该项，执行时跳过，可在构建期通过遍历修改。
     /// @throws Exception 同一信号量已存在于 release 列表时抛出。
     Task& release(Semaphore& semaphore, std::size_t count);
 

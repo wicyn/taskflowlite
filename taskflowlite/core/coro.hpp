@@ -23,7 +23,6 @@
 #include <utility>
 
 #include "context.hpp"
-#include "stack.hpp"
 #include "async_future.hpp"
 #include "forward.hpp"
 #include "work_factory_fwd.hpp"
@@ -54,9 +53,7 @@ namespace tfl {
 /// run()、fork()、join() 和外部等待都在 await_suspend() 内交接；交接后旧 Invoker
 /// 只读自己的局部标志并退出，不再访问 Coro 或 Coroutine frame。
 /// @warning 每轮执行首次绑定 Work 与 Executor；跨 Worker 恢复只更新 Worker。
-/// @warning Frame 必须按 LIFO 销毁；Coro 必须比所有属于它的 Frame 存活更久。
-/// @warning Frame 的创建和销毁必须在当前绑定的 Worker 上进行。
-/// @warning 只有在当前 Worker 独占执行该 Coro 时，才能访问 Worker 的栈段缓存。
+/// @warning Coro 必须比所有属于它的 Frame 存活更久。
 class Coro final : public Context {
     template <typename>
     friend class CoroAwaiter;
@@ -97,10 +94,7 @@ class Coro final : public Context {
 
 public:
     /// @brief 销毁已完成收尾或从未启动的 Coroutine 上下文。
-    /// @pre 所有 Frame 已按 LIFO 回收，根栈段已由 _reset() 归还并置空。
-    ~Coro() noexcept {
-        TFL_ASSERT(m_stacklet == nullptr);
-    }
+    ~Coro() noexcept = default;
 
     /// @brief 协作等待当前 Coroutine Work 派生的全部子 Work 完成。
     ///
@@ -147,7 +141,7 @@ public:
     /// @note 本操作仅等待本次 Graph，不归还父 Work 的基准 join slot。
     /// @note 支持顺序多次 co_await，但不允许同一个 Operation 被并发等待。
     /// @note 重复执行复用同一个 AnchorWork，其停止状态不会自动重置。
-    /// @warning 借用的 Graph 必须在每次等待期间保持有效，执行期间不得修改结构或并发提交。
+    /// @warning 每次等待期间借用的图必须存活，所有参与执行的物理图（含嵌套模块）必须互不重叠且结构稳定。
     template <mutable_graph_holder... Ghs>
     class [[nodiscard("RunOperation must be co_awaited")]] RunOperation final
         : public std::suspend_always, public Immovable<RunOperation<Ghs...>> {
@@ -297,7 +291,10 @@ public:
         /// @param deps 前置依赖；操作对象在 co_await 之前保留引用计数。
         template <typename... Args>
             requires (sizeof...(Args) == sizeof...(Deps))
-        explicit ForkOperation(Coro& coro, AsyncFuture<R>&& future, Args&&... deps);
+        explicit ForkOperation(Coro& coro, AsyncFuture<R>&& future, Args&&... deps)
+            : m_coro{coro}
+            , m_future{std::move(future)}
+            , m_deps{std::forward<Args>(deps)...} {}
 
         /// @brief 建立子 Work 的执行引用、动态依赖以及父 Work 的完成计数。
         /// @param deps 待验证并登记的前置异步任务句柄。
@@ -567,12 +564,11 @@ private:
     /// @return true：立即返回且不再访问当前节点；false：提前通知已到达，直接继续 co_await。
     [[nodiscard]] bool _commit_suspend() noexcept;
 
-    /// @brief 结束本轮执行，在当前 Worker 归还根栈段，并重置 Coroutine 状态。
+    /// @brief 结束本轮执行并重置 Coroutine 状态。
     ///
     /// RUNNING -> NONE；根 Coroutine 创建失败时保持 NONE。
     ///
     /// @pre 根 Coroutine Frame 已销毁或创建失败，不存在活动 Frame 或未完成的恢复操作。
-    /// @note 由 Stack::release() 根据栈段大小决定缓存或释放。
     void _reset() noexcept;
 
     /// @brief 重新调度当前 Coroutine Work（不生成新的 Work，也不更改 m_state）。
@@ -581,16 +577,7 @@ private:
     /// @warning 发布后不得再访问当前 Coro 或 awaiter。
     void _schedule() noexcept;
 
-    /// @brief 优先从当前 Stacklet 分配 Frame；空间不足时向当前 Worker 取得独立栈段。
-    /// @pre 已绑定有效 Worker，且由该 Worker 独占执行当前 Coro。
-    [[nodiscard]] void* _allocate_frame(std::size_t size);
-
-    /// @brief 按 LIFO 回退 Frame；扩展段退空时归还 Worker，根段由 _reset() 归还。
-    /// @pre 已绑定有效 Worker，且由该 Worker 独占执行当前 Coro。
-    void _deallocate_frame(void* pointer) noexcept;
-
 private:
-    Stacklet* m_stacklet{nullptr}; ///< 当前 Coro 的活动栈顶；通过 m_prev 连接更早的栈段。
     std::atomic<State::type> m_state{State::NONE};
     std::coroutine_handle<> m_resume{};
     Work** m_cache{nullptr}; ///< 指向本次 Invoker 的 cache；每次 resume() 前重新绑定，退出时无需清空。
@@ -836,48 +823,12 @@ inline bool Coro::_commit_suspend() noexcept {
 inline void Coro::_reset() noexcept {
     TFL_ASSERT(!m_resume);
     TFL_ASSERT(state() == State::RUNNING || state() == State::NONE);
-    TFL_ASSERT(!m_stacklet || (m_stacklet->empty() && !m_stacklet->previous()));
-
-    // 在当前执行线程归还根栈段，由 Stack 统一决定缓存或释放。
-    if (m_stacklet) {
-        worker().m_stack.release(std::exchange(m_stacklet, nullptr));
-    }
 
     m_state.store(State::NONE, std::memory_order_release);
 }
 
 inline void Coro::_schedule() noexcept {
     executor()._schedule(worker(), std::addressof(work()));
-}
-
-inline void* Coro::_allocate_frame(std::size_t size) {
-    TFL_ASSERT(m_worker && size > 0);
-
-    if (m_stacklet) {
-        if (void* memory = m_stacklet->try_allocate(size)) [[likely]] {
-            return memory;
-        }
-    }
-
-    // 先取得新段；申请失败时不修改原有活动链。
-    Stacklet* next = worker().m_stack.acquire(size);
-    m_stacklet = m_stacklet ? m_stacklet->push(next) : next;
-
-    return m_stacklet->try_allocate(size);
-}
-
-inline void Coro::_deallocate_frame(void* pointer) noexcept {
-    TFL_ASSERT(m_worker && pointer && m_stacklet);
-
-    Stacklet* current = m_stacklet;
-    current->deallocate(pointer);
-
-    if (!current->empty() || !current->previous()) [[likely]] {
-        return;
-    }
-
-    m_stacklet = current->pop();
-    worker().m_stack.release(current);
 }
 
 // ============================================================================
@@ -956,14 +907,6 @@ template <typename R, async_future... Deps>
 inline AsyncFuture<R> Coro::ForkOperation<R, Deps...>::await_resume() noexcept {
     return std::move(m_future);
 }
-
-template <typename R, async_future... Deps>
-template <typename... Args>
-    requires (sizeof...(Args) == sizeof...(Deps))
-inline Coro::ForkOperation<R, Deps...>::ForkOperation(Coro& coro, AsyncFuture<R>&& future, Args&&... deps)
-    : m_coro{coro}
-    , m_future{std::move(future)}
-    , m_deps{std::forward<Args>(deps)...} {}
 
 template <typename R, async_future... Deps>
 inline Work* Coro::ForkOperation<R, Deps...>::_launch_fork(const Deps&... deps) {

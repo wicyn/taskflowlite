@@ -193,7 +193,7 @@ inline auto Executor::defer_async_object(Args&&... args) -> AsyncTaskObject<subf
 
 /// @brief 原地构造 Coroutine callable，并创建尚未启动的 AsyncTaskObject。
 /// @tparam T 节点实际保存的 Coroutine callable 类型。
-/// @param args 完美转发给 T 构造函数的参数。
+/// 直接转发参数构造 T，业务对象随 Work 存活。
 /// @return 关联 Coroutine Work、ResultSlot 和内部 callable 的 AsyncTaskObject。
 /// @note 不创建 T 临时对象，不要求 T 可复制或可移动。
 template <typename T, typename... Args>

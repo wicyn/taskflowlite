@@ -158,7 +158,7 @@ public:
 
     /// @brief 为任务添加一个执行前信号量获取请求。
     /// @param semaphore 要借用的信号量；仅保存对象地址，不转移所有权。
-    /// @param count 执行前需要获取的配额；0 表示忽略本次请求。
+    /// @param count 执行前需要获取的配额；0 仍登记配置项，执行时跳过。
     /// @return `*this`。
     /// @throws Exception semaphore 已存在于 acquire 列表。
     /// @pre 句柄有效，且不得与任务启动、执行或其他配置修改并发调用。
@@ -178,7 +178,7 @@ public:
 
     /// @brief 为任务添加一个执行后信号量释放请求。
     /// @param semaphore 要借用的信号量；仅保存对象地址，不转移所有权。
-    /// @param count 执行后需要释放的配额；0 表示忽略本次请求。
+    /// @param count 执行后需要释放的配额；0 仍登记配置项，执行时跳过。
     /// @return `*this`。
     /// @throws Exception semaphore 已存在于 release 列表。
     /// @pre 句柄有效，且不得与任务启动、执行或其他配置修改并发调用。
@@ -696,7 +696,7 @@ inline auto Executor::defer_async(T&& task) -> AsyncTask<subflow_return_t<T>> {
 
 /// @brief 创建已绑定 Executor、尚未启动的 Coroutine 异步任务。
 /// @tparam T 返回 CoroTask<R>、接收 Coro& 的 callable 类型。
-/// @param task 用户 Coroutine callable。
+/// callable 保存于节点内，等到 start() 才开始执行。
 /// @return 关联任务及结果槽的 AsyncTask<R>。
 /// @note 本函数只创建任务，由 start() 提交执行。
 template <typename T>
@@ -734,7 +734,7 @@ inline auto Executor::defer_async(Gh&& gh, P&& pred, C&& callback) -> AsyncTask<
 /// @param stream 接收 D2 文本的目标输出流。
 /// @param task 要导出的异步任务句柄。
 /// @return stream，支持连续插入。
-/// @throws Exception task 为空。
+/// @note 空句柄不向 stream 写入文本。
 template <typename R>
 std::ostream& operator<<(std::ostream& stream, const AsyncTask<R>& task) {
     task.dump(stream);

@@ -1403,7 +1403,7 @@ public:
 /// 最后一个 source 通过 cache 接力，其余 source 发布到 Worker 队列。
 ///
 /// @tparam GhStore Graph holder 的实际存储类型。
-/// @tparam P 可接收从 0 开始的迭代索引或无参调用的终止谓词类型。
+/// @tparam P 接收从 0 开始的 uint64_t 轮次索引并返回 bool 的终止谓词类型；true 表示停止。
 /// @tparam C Module 整体结束时调用的无参回调类型。
 template <typename GhStore, typename P, typename C>
 class SilentAsyncModuleInvoker final : public TopologyStorage, public GraphWork<SilentAsyncModuleInvoker<GhStore, P, C>> {
@@ -1747,7 +1747,7 @@ public:
 /// 仅继续下一轮时重置 join 状态。终止后进入 Async tear-down 发布 Finished 并唤醒 Future 等待者。
 ///
 /// @tparam GhStore Graph holder 的实际存储类型。
-/// @tparam P 可接收从 0 开始的迭代索引或无参调用的终止谓词类型。
+/// @tparam P 接收从 0 开始的 uint64_t 轮次索引并返回 bool 的终止谓词类型；true 表示停止。
 /// @tparam C Module 整体结束时调用的无参回调类型。
 template <typename GhStore, typename P, typename C>
 class AsyncModuleInvoker final : public ResultStorage<void>, public GraphWork<AsyncModuleInvoker<GhStore, P, C>> {
@@ -2138,7 +2138,7 @@ public:
 /// 释放 Semaphore，并由 AsyncTask tear-down 发布 Finished、冻结并传播动态后继。
 ///
 /// @tparam GhStore Graph holder 的实际存储类型。
-/// @tparam P 可接收从 0 开始的迭代索引或无参调用的终止谓词类型。
+/// @tparam P 接收从 0 开始的 uint64_t 轮次索引并返回 bool 的终止谓词类型；true 表示停止。
 /// @tparam C Module 整体结束时调用的无参回调类型。
 template <typename GhStore, typename P, typename C>
 class AsyncTaskModuleInvoker final : public ResultStorage<void>, public GraphWork<AsyncTaskModuleInvoker<GhStore, P, C>> {

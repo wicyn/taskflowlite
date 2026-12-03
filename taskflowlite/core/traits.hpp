@@ -134,7 +134,7 @@ template <typename T>
 /// 框架使用 `std::decay_t<T>` 作为存储类型：
 ///   1. 普通左值需要能够复制到存储对象；
 ///   2. 普通右值需要能够移动或复制到存储对象；
-///   3. std::ref/std::cref 产生的 reference_wrapper 按值保存包装器。
+///   3. `std::ref` 或 `std::cref` 产生的 reference_wrapper 按值保存包装器。
 ///
 /// @note 该约束直接检查下面的构造是否合法：
 ///       `std::decay_t<T>(std::forward<T>(value))`
@@ -468,16 +468,24 @@ inline constexpr bool is_tuple_v = false;
 template <typename... Ts>
 inline constexpr bool is_tuple_v<std::tuple<Ts...>> = true;
 
+namespace detail {
+
+template <typename T, typename Tuple, std::size_t... I>
+consteval bool tuple_constructible(std::index_sequence<I...>) {
+    return requires {
+        requires std::constructible_from<T, decltype(std::get<I>(std::declval<Tuple>()))...>;
+    };
+}
+
+} // namespace detail
+
 /// @brief 判断按照 Tuple 的实际 cv/ref 属性展开元素后，能否构造 T。
 /// @tparam T 待构造的目标类型。
 /// @tparam Tuple 参数 tuple 的类型，保留实际传递时的 cv/ref 属性。
 /// @note 用于转发引用参数时，应传入 Tuple&&。
 /// @note 元素访问不合法或无法构造 T 时，约束结果为 false。
 template <typename T, typename Tuple>
-concept tuple_constructible_from = is_tuple_v<std::remove_cvref_t<Tuple>> && []<std::size_t... I>(std::index_sequence<I...>) {
-    return requires {
-        requires std::constructible_from<T, decltype(std::get<I>(std::declval<Tuple>()))...>;
-    };
-}(std::make_index_sequence<std::tuple_size_v<std::remove_cvref_t<Tuple>>>{});
+concept tuple_constructible_from = is_tuple_v<std::remove_cvref_t<Tuple>> &&
+    detail::tuple_constructible<T, Tuple>(std::make_index_sequence<std::tuple_size_v<std::remove_cvref_t<Tuple>>>{});
 
 } // namespace tfl

@@ -71,7 +71,7 @@ public:
     /// @brief 推入元素，队列满时调用溢出回调 on_failure(val)，仅 Owner 线程调用。
     ///
     /// 直接读取 top 判断剩余容量；队列已满时调用溢出回调，当前元素不入队。
-    /// top 只用于容量判断，因此使用 relaxed 读取；旧值只会保守地低估可用容量。
+    /// 单项 push 以 acquire 读取 top 判断剩余容量，再以 release 发布新的 bottom。
     ///
     /// @tparam C 可调用类型 void(Tp)。
     /// @param val 要推入的非空指针。

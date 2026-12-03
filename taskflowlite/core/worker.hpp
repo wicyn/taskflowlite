@@ -16,7 +16,6 @@
 #include "macros.hpp"
 #include "forward.hpp"
 #include "bounded_queue.hpp"
-#include "stack.hpp"
 #include "random.hpp"
 #include "utility.hpp"
 
@@ -24,19 +23,11 @@ namespace tfl {
 
 /// @brief 表示 Executor 管理的一条工作线程及其线程本地调度资源。
 ///
-/// 每个 Worker 保存系统线程、本地工作窃取队列、随机状态和空闲 Stacklet 缓存。
+/// 每个 Worker 保存系统线程、本地工作窃取队列、随机状态及调度计数。
 /// 对象由 Executor 创建和销毁，不支持独立复制或移动。
 /// Owner 操作由所属线程执行，其他线程只窃取队列任务。
 ///
-/// 每个 Coro 独占活动栈段链，用于分配该执行链上的 Coroutine Frame。
-/// 根 Frame 首次分配或 Coro 栈段空间不足时，优先向当前 Worker 的 m_stack 获取空闲 Stacklet；
-/// Worker 没有合适的空闲栈段时创建新段。
-/// Coro 的活动栈段在挂起或跨 Worker 恢复期间始终由 Coro 持有；
-/// 扩展栈段退空时立即归还；根栈段在本轮执行收尾时归还当前 Worker。
-/// 默认大小栈段进入缓存，其他大小的栈段立即释放。
-///
-/// @warning m_stack 是空闲栈段缓存，不允许存放仍存活的 Coroutine Frame。
-/// @warning m_stack 只能由当前 Worker 线程访问，不允许并发操作。
+/// @note Coroutine Frame 由全局内存池管理，不占用 Worker 本地分配资源。
 /// @warning 跨 Worker 恢复前必须完成 Coro 的执行权交接和同步。
 class Worker : public Immovable<Worker> {
     friend class Executor;
@@ -67,13 +58,13 @@ public:
     }
 
     /// @brief 获取底层绑定的系统线程对象。
-    /// @warning Executor 拥有该线程；调用方不得 join、silent_async、移动或替换它。
+    /// @warning Executor 拥有该线程；调用方不得 join、detach、移动或替换它。
     [[nodiscard]] std::thread& thread() noexcept {
         return m_thread;
     }
 
     /// @brief 获取底层绑定的系统线程对象。
-    /// @warning Executor 拥有该线程；调用方不得 join、silent_async、移动或替换它。
+    /// @warning Executor 拥有该线程；调用方不得 join、detach、移动或替换它。
     [[nodiscard]] const std::thread& thread() const noexcept {
         return m_thread;
     }
@@ -83,28 +74,17 @@ private:
     /// @note Owner 按 LIFO 顺序访问，Stealer 按 FIFO 顺序窃取。
     BoundedQueue<Work*, TFL_DEFAULT_QUEUE_SIZE> m_wslq;
 
-    /// @brief 当前 Worker 的空闲 Stacklet 缓存。
-    ///
-    /// 默认创建一个 4096 字节的空 Stacklet；后续从 Coro 回收空栈段。
-    /// Coro 分配空间不足时调用 acquire(size) 获取合适的栈段，
-    /// 如果缓存中没有匹配的栈段则自动分配新块。
-    /// Coro 的活动 Frame 始终位于其独占的栈段链中，不会存放在这里。
-    ///
-    /// @warning 仅允许当前 Worker 线程操作本成员。
-    Stack m_stack;
-
-    SplitMix64      m_rng;              ///< 随机数生成器（每个 Worker 独立序列）。
-    std::uint32_t   m_vtm{0};           ///< 上次成功窃取的队列索引。
-    std::uint32_t   m_max_steals{0};    ///< 进入 yield 阶段前允许连续执行的窃取次数。
-    std::uint32_t   m_max_yields{0};    ///< 进入阻塞等待前允许连续执行的 yield 窃取次数。
-    std::uint32_t   m_id{0};            ///< 全局唯一 ID。
+    SplitMix64    m_rng;            ///< 随机数生成器（每个 Worker 独立序列）。
+    std::uint32_t m_vtm{0};         ///< 上次成功窃取的队列索引。
+    std::uint32_t m_max_steals{0};  ///< 进入 yield 阶段前允许连续执行的窃取次数。
+    std::uint32_t m_max_yields{0};  ///< 进入阻塞等待前允许连续执行的 yield 窃取次数。
+    std::uint32_t m_id{0};          ///< 所属 Executor 内的唯一索引。
 
     /// @brief 跨线程终止信号。
-    ///
-    /// 独立缓存行对齐，以降低与 Worker 本地热数据之间的伪共享概率。
+    /// @note 缓存行对齐，降低与前方 Worker 本地热数据之间的伪共享概率。
     alignas(TFL_CACHE_LINE_SIZE) std::atomic_flag m_terminate = ATOMIC_FLAG_INIT;
 
-    std::thread m_thread;
+    std::thread m_thread; ///< Executor 管理的系统线程。
 };
 
 /// @brief 提供对一个既有 Worker 的非拥有只读观察接口。

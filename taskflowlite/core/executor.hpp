@@ -513,7 +513,7 @@ public:
     /// 按参数顺序发布源节点，各图可以并发执行。
     ///
     /// @tparam Ghs 满足 mutable_graph_holder 的图持有者类型包，至少一个。
-    /// @param ghs 任务图；支持左值与右值，仅在本次调用期间借用，不转移所有权。
+    /// @param ghs 互不重叠的任务图；左值与右值均借用至返回，期间不得重入任一物理图。
     /// @pre 各参数引用不同的 Graph，且这些图当前均未在执行。
     /// @warning 执行期间不得销毁或修改相关 Graph 的结构。
     /// @note 空图和没有源节点的图不发布任务；全部图完成后重新抛出归档异常。
@@ -591,7 +591,7 @@ private:
 
     /// @brief 统一构造入口，完成成员初始化后创建并启动全部 Worker。
     ///
-    /// @param handler 可选的外部 WorkerHandler；nullptr 表示不启用生命周期和异常钩子。
+    /// @param handler 可选的外部 WorkerHandler；nullptr 表示不启用线程启动与停止钩子。
     /// @param num_workers Worker 数量，进入本构造函数前尚未校验。
     ///
     /// @note Executor 不拥有 handler；非空 handler 的生命周期由调用方负责。

@@ -67,7 +67,7 @@ public:
     AsyncFuture() noexcept = default;
 
     /// @brief 显式构造不关联任何任务的空 AsyncFuture。
-    /// @param nullptr 空句柄标记。
+    /// @post 当前句柄为空。
     explicit AsyncFuture(std::nullptr_t) noexcept;
 
     /// @brief 释放当前持有的任务强引用。
@@ -104,7 +104,7 @@ public:
     AsyncFuture& operator=(AsyncFuture&& other) noexcept;
 
     /// @brief 释放当前任务强引用并将 AsyncFuture 置为空。
-    /// @param nullptr 空句柄标记。
+    /// @post 当前句柄为空。
     /// @return 当前 AsyncFuture。
     AsyncFuture& operator=(std::nullptr_t) noexcept;
 
@@ -194,13 +194,13 @@ public:
     /// @brief 将当前任务导出为完整的 D2 文本。
     /// @param direction D2 布局方向。
     /// @return 包含布局方向和任务描述的完整 D2 字符串。
-    /// @throws Exception AsyncFuture 为空。
+    /// @note 空句柄返回空字符串。
     [[nodiscard]] std::string dump(Direction direction = Direction::Default) const;
 
     /// @brief 将当前任务的 D2 描述写入指定输出流。
     /// @param stream 接收 D2 文本的输出流。
     /// @param direction D2 布局方向。
-    /// @throws Exception AsyncFuture 为空。
+    /// @note 空句柄直接返回，输出流内容保持原样。
     void dump(std::ostream& stream, Direction direction = Direction::Default) const;
 
 protected:

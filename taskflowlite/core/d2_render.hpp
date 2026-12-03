@@ -59,7 +59,7 @@ public:
     /// @return 0..255 的颜色通道值。
     [[nodiscard]] static std::uint8_t format_hsl_component(float p, float q, float t) noexcept;
 
-    /// @brief 将 HSL 颜色格式化为 #rrggbb 十六进制字符串。
+    /// @brief 将 HSL 颜色格式化为 `#rrggbb` 十六进制字符串。
     /// @param h hue (0..1)。
     /// @param s saturation (0..1)。
     /// @param l lightness (0..1)。
@@ -103,8 +103,8 @@ public:
     static void write_sem_pill_row(std::ostream& os, SemReqs reqs, const char* tag);
 
     /// @brief 向当前 Grid 直接添加名称、类型两个透明矩形（禁止额外嵌套 Grid）。
-    /// @note 两个节点与 Acquire/Release 同为外层网格的直接子节点，自动等宽居中。
-    /// @param key 两个文本节点的 ID 前缀（"mid" 或 "title"）。
+    /// @param os 输出流。 @param w 名称所属的节点。 @param type_name 显示的任务类型。
+    /// @param font_color 文本颜色。 @param key 名称与类型共用的 ID 前缀。 @param type_font_size 类型标签的字号。
     static void write_title_grid(std::ostream& os, const Work& w, std::string_view type_name,
                                  const char* font_color, const char* key,
                                  int type_font_size = 11);

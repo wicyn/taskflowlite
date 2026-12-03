@@ -244,7 +244,7 @@ static_assert((TFL_CACHE_LINE_SIZE & (TFL_CACHE_LINE_SIZE - 1)) == 0, "TFL_CACHE
 
 /// @brief 控制是否启用 Work 对象池。
 ///
-/// 启用后，Work 的创建与销毁通过共享 ObjectPool<Work> 完成，
+/// 启用后，Work 的存储通过共享 DefaultMemoryPool 申请与归还，
 /// 以复用已分配的节点内存并减少频繁 new/delete 带来的分配开销。
 ///
 /// 配置值：

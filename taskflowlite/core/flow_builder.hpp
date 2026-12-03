@@ -196,7 +196,7 @@ public:
     /// @throws std::bad_alloc 节点或图存储分配失败。
     /// @throws ... T 构造失败时原样传播。
     /// @note 不创建 T 临时对象，不要求 T 可复制或可移动。
-    /// @warning 节点销毁或 callable 被替换后，对象引用失效。
+    /// @warning 对象随节点销毁；修改对象状态前须与该节点的执行同步。
     template <typename T, typename... Args>
         requires (std::same_as<T, std::decay_t<T>> && basic_invocable<T> && std::constructible_from<T, Args&&...>)
     [[nodiscard]] TaskObject<T> emplace_object(Args&&... args);
@@ -208,7 +208,7 @@ public:
     /// @throws std::bad_alloc 节点或图存储分配失败。
     /// @throws ... T 构造失败时原样传播。
     /// @note 不创建 T 临时对象，不要求 T 可复制或可移动。
-    /// @warning 节点销毁或 callable 被替换后，对象引用失效。
+    /// @warning 对象随节点销毁；修改对象状态前须与该节点的执行同步。
     template <typename T, typename... Args>
         requires (std::same_as<T, std::decay_t<T>> && branch_invocable<T> && std::constructible_from<T, Args&&...>)
     [[nodiscard]] TaskObject<T> emplace_object(Args&&... args);
@@ -220,7 +220,7 @@ public:
     /// @throws std::bad_alloc 节点或图存储分配失败。
     /// @throws ... T 构造失败时原样传播。
     /// @note 不创建 T 临时对象，不要求 T 可复制或可移动。
-    /// @warning 节点销毁或 callable 被替换后，对象引用失效。
+    /// @warning 对象随节点销毁；修改对象状态前须与该节点的执行同步。
     template <typename T, typename... Args>
         requires (std::same_as<T, std::decay_t<T>> && multi_branch_invocable<T> && std::constructible_from<T, Args&&...>)
     [[nodiscard]] TaskObject<T> emplace_object(Args&&... args);
@@ -232,7 +232,7 @@ public:
     /// @throws std::bad_alloc 节点或图存储分配失败。
     /// @throws ... T 构造失败时原样传播。
     /// @note 不创建 T 临时对象，不要求 T 可复制或可移动。
-    /// @warning 节点销毁或 callable 被替换后，对象引用失效。
+    /// @warning 对象随节点销毁；修改对象状态前须与该节点的执行同步。
     template <typename T, typename... Args>
         requires (std::same_as<T, std::decay_t<T>> && jump_invocable<T> && std::constructible_from<T, Args&&...>)
     [[nodiscard]] TaskObject<T> emplace_object(Args&&... args);
@@ -244,7 +244,7 @@ public:
     /// @throws std::bad_alloc 节点或图存储分配失败。
     /// @throws ... T 构造失败时原样传播。
     /// @note 不创建 T 临时对象，不要求 T 可复制或可移动。
-    /// @warning 节点销毁或 callable 被替换后，对象引用失效。
+    /// @warning 对象随节点销毁；修改对象状态前须与该节点的执行同步。
     template <typename T, typename... Args>
         requires (std::same_as<T, std::decay_t<T>> && multi_jump_invocable<T> && std::constructible_from<T, Args&&...>)
     [[nodiscard]] TaskObject<T> emplace_object(Args&&... args);
@@ -256,7 +256,7 @@ public:
     /// @throws std::bad_alloc 节点或图存储分配失败。
     /// @throws ... T 构造失败时原样传播。
     /// @note 不创建 T 临时对象，不要求 T 可复制或可移动。
-    /// @warning 节点销毁或 callable 被替换后，对象引用失效。
+    /// @warning 对象随节点销毁；修改对象状态前须与该节点的执行同步。
     template <typename T, typename... Args>
         requires (std::same_as<T, std::decay_t<T>> && runtime_invocable<T> && std::constructible_from<T, Args&&...>)
     [[nodiscard]] TaskObject<T> emplace_object(Args&&... args);
@@ -268,7 +268,7 @@ public:
     /// @throws std::bad_alloc 节点或图存储分配失败。
     /// @throws ... T 构造失败时原样传播。
     /// @note 不创建 T 临时对象，不要求 T 可复制或可移动。
-    /// @warning 节点销毁或 callable 被替换后，对象引用失效。
+    /// @warning 对象随节点销毁；修改对象状态前须与该节点的执行同步。
     template <typename T, typename... Args>
         requires (std::same_as<T, std::decay_t<T>> && subflow_invocable<T> && std::constructible_from<T, Args&&...>)
     [[nodiscard]] TaskObject<T> emplace_object(Args&&... args);
@@ -280,7 +280,7 @@ public:
     /// @throws std::bad_alloc 节点或图存储分配失败。
     /// @throws ... T 构造失败时原样传播。
     /// @note 不创建 T 临时对象，不要求 T 可复制或可移动。
-    /// @warning 节点销毁或 callable 被替换后，对象引用失效。
+    /// @warning 对象随节点销毁；修改对象状态前须与该节点的执行同步。
     template <typename T, typename... Args>
         requires (std::same_as<T, std::decay_t<T>> && coro_invocable<T> && std::constructible_from<T, Args&&...>)
     [[nodiscard]] TaskObject<T> emplace_object(Args&&... args);
@@ -295,7 +295,7 @@ public:
     /// @note 不创建 Gh 临时对象，不要求 Gh 可复制或可移动。
     /// @throws Exception 构造后的子图与当前构建器绑定同一个 Graph。
     /// @pre 子图不得通过其他 Module 间接引用当前 Graph。
-    /// @warning 节点销毁或内部对象被替换后，已取得的对象引用失效。
+    /// @warning 对象引用的有效期止于节点销毁；异步执行期间须自行同步状态访问。
     template <mutable_graph_holder Gh>
         requires (std::same_as<Gh, std::decay_t<Gh>> && std::constructible_from<Gh>)
     [[nodiscard]] TaskObject<Gh> emplace_object();
@@ -309,7 +309,7 @@ public:
     /// @note 子图为空、拓扑停止或执行异常时，实际执行次数可能少于 num。
     /// @throws Exception 构造后的子图与当前构建器绑定同一个 Graph。
     /// @pre 子图不得通过其他 Module 间接引用当前 Graph。
-    /// @warning 节点销毁或内部对象被替换后，已取得的对象引用失效。
+    /// @warning 对象引用的有效期止于节点销毁；异步执行期间须自行同步状态访问。
     /// @warning 有符号负数会按无符号转换规则转换为 `std::uint64_t`。
     template <mutable_graph_holder Gh, std::integral I>
         requires (std::same_as<Gh, std::decay_t<Gh>> && std::constructible_from<Gh>)
@@ -324,7 +324,7 @@ public:
     /// @note 不创建 Gh 临时对象，不要求 Gh 可复制或可移动。
     /// @throws Exception 构造后的子图与当前构建器绑定同一个 Graph。
     /// @pre 子图不得通过其他 Module 间接引用当前 Graph。
-    /// @warning 节点销毁或内部对象被替换后，已取得的对象引用失效。
+    /// @warning 对象引用的有效期止于节点销毁；异步执行期间须自行同步状态访问。
     template <mutable_graph_holder Gh, module_predicate P>
         requires (std::same_as<Gh, std::decay_t<Gh>> && capturable<P> && std::constructible_from<Gh>)
     [[nodiscard]] TaskObject<Gh> emplace_object(P&& pred);
@@ -342,7 +342,7 @@ public:
     /// @note 不创建 Gh 临时对象，不要求 Gh 可复制或可移动。
     /// @throws Exception 构造后的子图与当前构建器绑定同一个 Graph。
     /// @pre 子图不得通过其他 Module 间接引用当前 Graph。
-    /// @warning 节点销毁或内部对象被替换后，已取得的对象引用失效。
+    /// @warning 对象引用的有效期止于节点销毁；异步执行期间须自行同步状态访问。
     template <mutable_graph_holder Gh, typename Tuple>
         requires (std::same_as<Gh, std::decay_t<Gh>> && tuple_constructible_from<Gh, Tuple&&>)
     [[nodiscard]] TaskObject<Gh> emplace_object(Tuple&& args);
@@ -359,7 +359,7 @@ public:
     /// @note 子图为空、拓扑停止或执行异常时，实际执行次数可能少于 num。
     /// @throws Exception 构造后的子图与当前构建器绑定同一个 Graph。
     /// @pre 子图不得通过其他 Module 间接引用当前 Graph。
-    /// @warning 节点销毁或内部对象被替换后，已取得的对象引用失效。
+    /// @warning 对象引用的有效期止于节点销毁；异步执行期间须自行同步状态访问。
     /// @warning 有符号负数会按无符号转换规则转换为 `std::uint64_t`。
     template <mutable_graph_holder Gh, typename Tuple, std::integral I>
         requires (std::same_as<Gh, std::decay_t<Gh>> && tuple_constructible_from<Gh, Tuple&&>)
@@ -377,7 +377,7 @@ public:
     /// @note 不创建 Gh 临时对象，不要求 Gh 可复制或可移动。
     /// @throws Exception 构造后的子图与当前构建器绑定同一个 Graph。
     /// @pre 子图不得通过其他 Module 间接引用当前 Graph。
-    /// @warning 节点销毁或内部对象被替换后，已取得的对象引用失效。
+    /// @warning 对象引用的有效期止于节点销毁；异步执行期间须自行同步状态访问。
     template <mutable_graph_holder Gh, typename Tuple, module_predicate P>
         requires (std::same_as<Gh, std::decay_t<Gh>> && capturable<P> && tuple_constructible_from<Gh, Tuple&&>)
     [[nodiscard]] TaskObject<Gh> emplace_object(Tuple&& args, P&& pred);

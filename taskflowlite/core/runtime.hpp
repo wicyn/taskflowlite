@@ -256,7 +256,7 @@ public:
     /// 每个 source 占用一个 join slot，后续通过父节点 tear-down 归还。
     ///
     /// @tparam Ghs 满足 mutable_graph_holder concept 的子图持有者类型包。
-    /// @param ghs 待执行的子图，仅接受非 const 左值。
+    /// @param ghs 互不重叠的可变左值图；图及借用数据须存活到该批子图完成。
     /// @pre Graph 及节点必须保持有效，且执行期间不得修改图结构或重复并发提交同一底层 Graph。
     /// @note 空图及无物理零入度源节点的图不进行调度；至少传入一个子图。
     /// @note 本函数不等待子图完成；可通过 cowait() 等待当前 Work 的全部派生任务。
@@ -341,7 +341,7 @@ private:
     ///
     /// Future 持有一份外部强引用，调度执行再额外持有一份执行强引用.
     /// 登记失败时撤销部分建边、预占的 parent slot 和执行引用，
-    /// 最后由 Future 释放尚未向调用方返回的 Work.
+    /// 最后由 Future 释放尚未向调用方返回的 Work。 @param deps 提交前须已启动的前驱；空句柄跳过。
     ///
     /// @tparam R 子任务结果类型.
     /// @param work 已完成构造、尚未发布的 Async Work.
