@@ -1,4 +1,4 @@
-/// @file block_pool.hpp
+﻿/// @file block_pool.hpp
 /// @brief 固定块尺寸、分桶管理的并发原始内存池。
 /// @author wicyn
 /// @contact https://github.com/wicyn
@@ -11,140 +11,26 @@
 #include <array>
 #include <atomic>
 #include <bit>
-#include <concepts>
 #include <cstddef>
-#include <cstdint>
 #include <limits>
 #include <mutex>
 #include <new>
-#include <type_traits>
 
 #include "macros.hpp"
 #include "spin_mutex.hpp"
 
 namespace tfl {
 
-// ============================================================================
-// Tagged heads
-// ============================================================================
-
-/// @brief 完整指针与 64 位版本号组成的原子栈头。
-/// @note 仅支持 64 位目标；16 字节对齐不代表原子操作一定无锁。
-struct alignas(16) TaggedHead128 final {
-    using pointer_type = void*;
-    using tag_type = std::uintptr_t;
-
-private:
-    pointer_type m_pointer{nullptr};
-    tag_type m_tag{0};
-
-public:
-    constexpr TaggedHead128() noexcept = default;
-
-    constexpr TaggedHead128(pointer_type pointer, tag_type tag) noexcept
-        : m_pointer{pointer}, m_tag{tag} {
-    }
-
-    [[nodiscard]] constexpr pointer_type pointer() const noexcept {
-        return m_pointer;
-    }
-
-    [[nodiscard]] constexpr tag_type tag() const noexcept {
-        return m_tag;
-    }
-
-    [[nodiscard]] static constexpr bool can_encode(pointer_type) noexcept {
-        return true;
-    }
-
-    [[nodiscard]] static constexpr tag_type next_tag(tag_type current) noexcept {
-        return current + tag_type{1};
-    }
-};
-
-static_assert(sizeof(void*) == 8 && sizeof(std::uintptr_t) == 8);
-static_assert(sizeof(TaggedHead128) == 16 && alignof(TaggedHead128) == 16);
-static_assert(std::is_trivially_copyable_v<TaggedHead128>);
-
-/// @brief 将指针低位与版本号编码为一个 64 位值。
-/// @warning 仅可编码高位全为零的地址；有限版本号回绕后仍可能发生 ABA。
-template <int PointerBits = TF_POINTER_BITS>
-    requires (PointerBits > 0) && (PointerBits <= 48)
-struct TaggedHead64 final {
-    using pointer_type = void*;
-    using storage_type = std::uintptr_t;
-    static constexpr int pointer_bits = PointerBits;
-    static constexpr int tag_bits = 64 - PointerBits;
-    using tag_type = std::conditional_t<(tag_bits <= 16), std::uint16_t,
-                                        std::conditional_t<(tag_bits <= 32), std::uint32_t, std::uint64_t>>;
-
-private:
-    static constexpr storage_type pointer_mask = (storage_type{1} << pointer_bits) - 1;
-    static constexpr storage_type tag_mask = ~storage_type{0} >> pointer_bits;
-    storage_type m_bits{0};
-
-public:
-    constexpr TaggedHead64() noexcept = default;
-
-    TaggedHead64(pointer_type pointer, tag_type tag) noexcept
-        : m_bits{(reinterpret_cast<storage_type>(pointer) & pointer_mask) |
-                 ((static_cast<storage_type>(tag) & tag_mask) << pointer_bits)} {
-        TFL_ASSERT(can_encode(pointer));
-    }
-
-    [[nodiscard]] pointer_type pointer() const noexcept {
-        return reinterpret_cast<pointer_type>(m_bits & pointer_mask);
-    }
-
-    [[nodiscard]] constexpr tag_type tag() const noexcept {
-        return static_cast<tag_type>((m_bits >> pointer_bits) & tag_mask);
-    }
-
-    [[nodiscard]] static bool can_encode(pointer_type pointer) noexcept {
-        return (reinterpret_cast<storage_type>(pointer) & ~pointer_mask) == 0;
-    }
-
-    [[nodiscard]] static constexpr tag_type next_tag(tag_type current) noexcept {
-        return static_cast<tag_type>((static_cast<storage_type>(current) + 1) & tag_mask);
-    }
-};
-
-template <typename T>
-concept tagged_head = std::is_trivially_copyable_v<T> &&
-                      (sizeof(T) == 8 || sizeof(T) == 16) &&
-                      requires(T head, void* pointer, typename T::tag_type tag) {
-                          typename T::pointer_type;
-                          requires std::same_as<typename T::pointer_type, void*>;
-                          { T{pointer, tag} };
-                          { head.pointer() } -> std::same_as<void*>;
-                          { head.tag() } -> std::same_as<typename T::tag_type>;
-                          { T::can_encode(pointer) } -> std::convertible_to<bool>;
-                          { T::next_tag(tag) } -> std::same_as<typename T::tag_type>;
-                      };
-
 namespace detail {
 
-// 仅在线程首次使用多桶池时递增一次；TLS 中没有池或 Slab 指针。
+// 每个线程首次选择分配桶或归还链时递增一次。TLS 只保存序号。
 inline std::size_t pool_thread_index() noexcept {
     static std::atomic<std::size_t> next{0};
     thread_local const auto index = next.fetch_add(1, std::memory_order_relaxed);
     return index;
 }
 
-template <int PointerBits,
-         bool UseCompact = (PointerBits <= 48 && !std::atomic<TaggedHead128>::is_always_lock_free)>
-struct DefaultTaggedHeadSelector {
-    using type = TaggedHead128;
-};
-
-template <int PointerBits>
-struct DefaultTaggedHeadSelector<PointerBits, true> {
-    using type = TaggedHead64<PointerBits>;
-};
-
 }  // namespace detail
-
-using DefaultTaggedHead = typename detail::DefaultTaggedHeadSelector<TF_POINTER_BITS>::type;
 
 // ============================================================================
 // BlockPool
@@ -152,14 +38,21 @@ using DefaultTaggedHead = typename detail::DefaultTaggedHeadSelector<TF_POINTER_
 
 /// @brief 分桶式并发固定块尺寸原始内存池。
 ///
-/// 每个线程固定从一个桶分配。桶内的锁保护空闲链和 Slab 游标，归还可以
-/// 发生在任意线程。空闲链的读取和摘除在同一临界区完成，地址复用不会造成 ABA。
-/// @tparam TaggedHead 保留原有栈头模板参数以兼容调用方；桶内使用完整指针。
+/// 每个线程固定从一个桶分配。归还线程只向原桶的原子归还链发布块；分配线程
+/// 在桶锁内通过 exchange 接管整条链，独占后再读取链指针，避免链表弹栈 ABA。
+/// 空闲链优先于未使用的 Slab 块；Slab 保留至池析构。
+/// @tparam BucketCount 桶数量，必须为正的 2 的幂。
+/// @tparam ReturnLanes 每桶归还链数量，必须为正的 2 的幂。
+/// @note 归还路径不获取桶锁；无锁进度取决于指针原子操作是否无锁。
+/// @warning 用户负责对象生命周期，禁止重复或错误归还。
 /// @warning 析构前必须归还全部活动块，并结束所有并发访问。
-template <std::size_t BucketCount = 32, tagged_head TaggedHead = DefaultTaggedHead>
-    requires (std::has_single_bit(BucketCount))
+/// @warning 影响对象布局的配置在各翻译单元中必须一致。
+template <std::size_t BucketCount = 32, unsigned ReturnLanes = 2>
+    requires (std::has_single_bit(BucketCount) && std::has_single_bit(ReturnLanes))
 class BlockPool final {
     static constexpr std::size_t default_alignment = __STDCPP_DEFAULT_NEW_ALIGNMENT__;
+    static constexpr std::size_t bucket_mask = BucketCount - 1;
+    static constexpr unsigned return_mask = ReturnLanes - 1;
 
     struct Slab { std::byte* previous; };
     struct Bucket;
@@ -172,9 +65,12 @@ class BlockPool final {
 
     struct alignas(TFL_CACHE_LINE_SIZE) Bucket {
         SpinMutex mutex;
+        unsigned next_return = 0;
         std::byte* free = nullptr;
         std::byte* slab = nullptr;
         std::size_t unused = 0;
+
+        alignas(TFL_CACHE_LINE_SIZE) std::array<std::atomic<std::byte*>, ReturnLanes> returned{};
     };
 
     struct Layout {
@@ -187,7 +83,7 @@ class BlockPool final {
 
 public:
     static constexpr std::size_t bucket_count = BucketCount;
-    static constexpr bool free_stack_is_always_lock_free = false;
+    static constexpr unsigned return_lanes = ReturnLanes;
 
     /// @brief 创建固定块池。prefill 为 true 时为每个桶预留一个 Slab。
     explicit BlockPool(std::size_t block_size, std::size_t blocks_per_slab,
@@ -223,37 +119,94 @@ public:
     }
 
     /// @brief 归还活动块；用户对象的生命周期须已结束。
+    /// @pre pointer 为空或来自同一 BlockPool 模板类型的有效活动分配。
     static TFL_FORCE_INLINE void deallocate(void* pointer) noexcept {
         if (!pointer) return;
         auto* slot = static_cast<std::byte*>(pointer) - sizeof(Header);
         auto* header = std::launder(reinterpret_cast<Header*>(slot));
         Bucket& bucket = *header->owner;
-        std::lock_guard lock{bucket.mutex};
-        header->next_free = bucket.free;
-        bucket.free = slot;
+        auto& incoming = bucket.returned[_return_index()];
+        auto* head = incoming.load(std::memory_order_relaxed);
+        do {
+            header->next_free = head;
+        } while (!incoming.compare_exchange_weak(head, slot, std::memory_order_release,
+                                                 std::memory_order_relaxed));
     }
 
 private:
-    // 调用者独占桶。slot 始终指向 Slab 中的字节存储，块头与用户对象互不覆盖。
-    [[nodiscard]] TFL_FORCE_INLINE void* _try_take(Bucket& bucket) const noexcept {
-        std::byte* slot = bucket.free;
-        if (slot) {
-            bucket.free = std::launder(reinterpret_cast<Header*>(slot))->next_free;
-        } else {
-            if (bucket.unused == 0) return nullptr;
-            --bucket.unused;
-            slot = bucket.slab + m_layout.first_header + bucket.unused * m_layout.stride;
-        }
-        ::new (static_cast<void*>(slot)) Header{&bucket};
-        return slot + sizeof(Header);
-    }
-
     [[nodiscard]] static TFL_FORCE_INLINE std::size_t _bucket_index() noexcept {
         if constexpr (BucketCount == 1) {
             return 0;
         } else {
-            return detail::pool_thread_index() & (BucketCount - 1);
+            return detail::pool_thread_index() & bucket_mask;
         }
+    }
+
+    // 混合桶索引之外的高位，打散映射到同一分配桶的线程。
+    [[nodiscard]] static TFL_FORCE_INLINE unsigned _return_index() noexcept {
+        if constexpr (ReturnLanes == 1) {
+            return 0;
+        } else {
+            const auto index = detail::pool_thread_index();
+            if constexpr (BucketCount == 1) {
+                return static_cast<unsigned>(index & return_mask);
+            } else {
+                constexpr auto shift = std::countr_zero(BucketCount);
+                return static_cast<unsigned>((index ^ (index >> shift)) & return_mask);
+            }
+        }
+    }
+
+    // 仅持锁的分配线程摘链。归还方只发布自己的块，从不读取此前链头的内容。
+    [[nodiscard]] static TFL_FORCE_INLINE std::byte* _take_returns(Bucket& bucket) noexcept {
+        if constexpr (ReturnLanes == 1) {
+            auto& incoming = bucket.returned[0];
+            if (incoming.load(std::memory_order_relaxed)) {
+                return incoming.exchange(nullptr, std::memory_order_acquire);
+            }
+        } else if constexpr (ReturnLanes == 2) {
+            const unsigned index = bucket.next_return;
+            auto& first = bucket.returned[index];
+            if (first.load(std::memory_order_relaxed)) {
+                bucket.next_return = index ^ 1;
+                return first.exchange(nullptr, std::memory_order_acquire);
+            }
+            auto& second = bucket.returned[index ^ 1];
+            if (second.load(std::memory_order_relaxed)) {
+                // 第二条链为 index ^ 1，其下一轮起点正好是 index。
+                return second.exchange(nullptr, std::memory_order_acquire);
+            }
+        } else {
+            for (unsigned offset = 0; offset < ReturnLanes; ++offset) {
+                const unsigned index = (bucket.next_return + offset) & return_mask;
+                auto& incoming = bucket.returned[index];
+                if (incoming.load(std::memory_order_relaxed)) {
+                    bucket.next_return = (index + 1) & return_mask;
+                    return incoming.exchange(nullptr, std::memory_order_acquire);
+                }
+            }
+        }
+        return nullptr;
+    }
+
+    // 调用者独占桶且 unused > 0。未使用的块在首次取用时构造块头。
+    [[nodiscard]] TFL_FORCE_INLINE void* _take_unused(Bucket& bucket) const noexcept {
+        auto* slot = bucket.slab + m_layout.first_header + --bucket.unused * m_layout.stride;
+        ::new (static_cast<void*>(slot)) Header{&bucket};
+        return slot + sizeof(Header);
+    }
+
+    // 调用者独占桶。slot 始终指向 Slab 中的字节存储，块头与用户对象互不覆盖。
+    [[nodiscard]] TFL_FORCE_INLINE void* _try_take(Bucket& bucket) const noexcept {
+        std::byte* slot = bucket.free;
+        if (!slot) slot = _take_returns(bucket);
+        if (slot) {
+            bucket.free = std::launder(reinterpret_cast<Header*>(slot))->next_free;
+            ::new (static_cast<void*>(slot)) Header{&bucket};
+            return slot + sizeof(Header);
+        }
+        if (bucket.unused == 0) return nullptr;
+        return _take_unused(bucket);
     }
 
     [[nodiscard]] static constexpr std::size_t _checked_add(std::size_t a, std::size_t b) {
@@ -282,23 +235,23 @@ private:
         return {align, stride, payload - sizeof(Header), count, first_end + (count - 1) * stride};
     }
 
-    [[nodiscard]] std::byte* _new_slab() const {
+    [[nodiscard]] std::byte* _new_slab() const noexcept {
         void* memory = m_layout.alignment <= default_alignment
-            ? ::operator new(m_layout.slab_bytes, std::nothrow)
-            : ::operator new(m_layout.slab_bytes, std::align_val_t{m_layout.alignment}, std::nothrow);
+                           ? ::operator new(m_layout.slab_bytes, std::nothrow)
+                           : ::operator new(m_layout.slab_bytes, std::align_val_t{m_layout.alignment}, std::nothrow);
+        return memory ? ::new (memory) std::byte[m_layout.slab_bytes] : nullptr;
+    }
+
+    void _attach_slab(Bucket& bucket, std::byte* memory) const {
         if (!memory) [[unlikely]] {
             TFL_THROW(std::bad_alloc{});
         }
-        return ::new (memory) std::byte[m_layout.slab_bytes];
-    }
-
-    void _attach_slab(Bucket& bucket, std::byte* memory) const noexcept {
         ::new (static_cast<void*>(memory)) Slab{bucket.slab};
         bucket.slab = memory;
         bucket.unused = m_layout.count;
     }
 
-    // 系统分配和释放均在桶锁外。竞争期间已有块归还或补入时，释放备用 Slab。
+    // 系统分配和释放均在桶锁外。即使系统分配失败，也先尝试接收期间归还的块。
     [[nodiscard]] TFL_NO_INLINE void* _refill(Bucket& bucket) {
         auto* memory = _new_slab();
         void* payload;
@@ -307,10 +260,11 @@ private:
             payload = _try_take(bucket);
             if (!payload) {
                 _attach_slab(bucket, memory);
-                return _try_take(bucket);
+                // 新 Slab 必有未使用块，无须再次扫描归还链。
+                return _take_unused(bucket);
             }
         }
-        _delete_slab(memory);
+        if (memory) _delete_slab(memory);
         return payload;
     }
 

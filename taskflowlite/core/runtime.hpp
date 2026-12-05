@@ -12,7 +12,6 @@
 #include <cassert>
 #include <concepts>
 #include <cstdint>
-#include <limits>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -365,8 +364,6 @@ inline void Runtime::_launch_silent_async(Work* work) noexcept {
 
 template <typename R, async_future... Deps>
 inline AsyncFuture<R> Runtime::_launch_async(Work* work, ResultSlot<R>* result, const Deps&... deps) noexcept(sizeof...(Deps) == 0) {
-    static_assert(sizeof...(Deps) < std::numeric_limits<std::uint32_t>::max());
-
     TFL_ASSERT(work);
     TFL_ASSERT(result);
     TFL_ASSERT(work->m_edges.empty() && work->m_num_successors == 0);
@@ -405,7 +402,7 @@ inline AsyncFuture<R> Runtime::_launch_async(Work* work, ResultSlot<R>* result, 
     Base::work().m_join_counter.fetch_add(1, std::memory_order_relaxed);
 
     if constexpr (num_dependencies != 0) {
-        work->m_join_counter.store(static_cast<std::uint32_t>(num_predecessors + 1), std::memory_order_relaxed);
+        work->m_join_counter.store(num_predecessors + 1, std::memory_order_relaxed);
         TFL_TRY {
             work->_register_async_dependencies(predecessors.data(), predecessors.data() + num_predecessors);
         } TFL_CATCH_ALL {

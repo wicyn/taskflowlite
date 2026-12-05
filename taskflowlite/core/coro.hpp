@@ -910,8 +910,6 @@ inline AsyncFuture<R> Coro::ForkOperation<R, Deps...>::await_resume() noexcept {
 
 template <typename R, async_future... Deps>
 inline Work* Coro::ForkOperation<R, Deps...>::_launch_fork(const Deps&... deps) {
-    static_assert(sizeof...(Deps) < std::numeric_limits<std::uint32_t>::max());
-
     Work* child = m_future.m_work;
 
     TFL_ASSERT(child);
@@ -950,7 +948,7 @@ inline Work* Coro::ForkOperation<R, Deps...>::_launch_fork(const Deps&... deps) 
     m_coro.work().m_join_counter.fetch_add(1, std::memory_order_relaxed);
 
     if constexpr (num_dependencies != 0) {
-        child->m_join_counter.store(static_cast<std::uint32_t>(num_predecessors + 1), std::memory_order_relaxed);
+        child->m_join_counter.store(num_predecessors + 1, std::memory_order_relaxed);
         TFL_TRY {
             child->_register_async_dependencies(predecessors.data(), predecessors.data() + num_predecessors);
         } TFL_CATCH_ALL {

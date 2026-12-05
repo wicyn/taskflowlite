@@ -18,6 +18,7 @@
 #include "block_pool.hpp"
 #include "macros.hpp"
 #include "size_class.hpp"
+#include "spin_mutex.hpp"
 
 namespace tfl {
 
@@ -42,11 +43,11 @@ public:
             {nullptr, [](Entry* node) noexcept { delete static_cast<Owned*>(node); }},
             Pool{bytes, count, align}
         }};
+        std::lock_guard lock{m_mutex};
+        if (Pool* existing = slot.load(std::memory_order_relaxed)) return *existing;
         if (!entry) [[unlikely]] {
             TFL_THROW(std::bad_alloc{});
         }
-        std::lock_guard lock{m_mutex};
-        if (Pool* existing = slot.load(std::memory_order_relaxed)) return *existing;
         Pool& pool = entry->pool;
         entry->next = m_head;
         m_head = entry.release();
@@ -73,22 +74,21 @@ inline constinit SharedBlockPools shared_block_pools;
 /// @tparam Policy 尺寸等级策略。
 /// @tparam BucketCount 每个尺寸等级的桶数量，必须为正的 2 的幂。
 /// @tparam SlabSize 每个 Slab 的目标对齐后用户存储容量，不含管理元数据。
-/// @tparam TaggedHead 与 BlockPool 一致的栈头兼容参数。
 ///
 /// @note 相同模板实例共享各尺寸等级的池，Slab 按需分配。
 /// @note 支持跨线程分配和归还，不管理用户对象的生命周期。
 /// @note 超过最大尺寸或默认对齐要求时，使用系统分配器。
+/// @note TFL_ENABLE_GLOBAL_MEMORY_POOL 为 0 时，所有尺寸均使用系统分配器。
 /// @note 空闲 Slab 保留至池析构；并发策略由 BlockPool 决定。
 /// @warning 带尺寸接口须使用同一模板实例、原始地址及匹配的尺寸和对齐归还。
-/// @warning 无尺寸归还接口仅接受本实例单档池内分配，禁止归还系统分配地址。
+/// @warning 无尺寸归还仅接受本实例默认对齐、单档容量范围内的分配。
 /// @warning 静态池析构前须结束所有并发访问并归还全部活动分配。
 template <size_class_policy Policy = HybridSizeClass<16, 256, 65536, 4>,
-         std::size_t BucketCount = 8, std::size_t SlabSize = 16384,
-         tagged_head TaggedHead = DefaultTaggedHead>
+         std::size_t BucketCount = 8, std::size_t SlabSize = 16384>
     requires (std::has_single_bit(BucketCount)) && (SlabSize > 0)
 class MemoryPool final {
     using traits_type = SizeClassTraits<Policy>;
-    using pool_type = BlockPool<BucketCount, TaggedHead>;
+    using pool_type = BlockPool<BucketCount>;
 
 public:
     using policy_type = Policy;
@@ -114,15 +114,15 @@ public:
     /// @note 不进行尺寸、对齐或索引检查；容量为 max_block_size。
     [[nodiscard]] static TFL_FORCE_INLINE void* allocate()
         requires (single_class) {
-        return _pool(0).allocate();
+        return allocate<max_block_size>();
     }
 
-    /// @brief 归还单尺寸池内的块；仅单尺寸策略可用。
-    /// @pre pointer 为本实例的有效池内分配地址或 nullptr；不得传入系统分配地址。
+    /// @brief 归还单尺寸策略按默认对齐申请的块。
+    /// @pre pointer 为空，或来自本实例且申请尺寸位于单档容量范围内。
     /// @pre 用户对象的生命周期已经结束。
     static TFL_FORCE_INLINE void deallocate(void* pointer) noexcept
         requires (single_class) {
-        pool_type::deallocate(pointer);
+        deallocate<max_block_size>(pointer);
     }
 
     // ========================================================================
@@ -242,7 +242,7 @@ private:
     // ========================================================================
 
     [[nodiscard]] static constexpr bool _pooled(std::size_t size, std::size_t align) noexcept {
-        return size != 0 && size <= max_block_size && align <= alignment;
+        return TFL_ENABLE_GLOBAL_MEMORY_POOL && size != 0 && size <= max_block_size && align <= alignment;
     }
 
     // ========================================================================

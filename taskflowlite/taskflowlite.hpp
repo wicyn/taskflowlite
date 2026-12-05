@@ -14,8 +14,8 @@
 #include <ostream>
 #include <string>
 
-
 #include "core/task.hpp"
+#include "core/object_pool.hpp"
 #include "core/async_future.hpp"
 #include "core/async_task.hpp"
 #include "core/task_object.hpp"
@@ -29,6 +29,9 @@
 #include "core/coro_task.hpp"
 #include "core/coro_token.hpp"
 #include "core/subflow.hpp"
+#include "core/scoped_exception_anchor.hpp"
+#include "core/observer.hpp"
+#include "core/semaphore.hpp"
 #include "core/executor.hpp"
 #include "core/work_factory.hpp"
 

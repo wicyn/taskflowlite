@@ -239,38 +239,21 @@ static_assert((TFL_CACHE_LINE_SIZE & (TFL_CACHE_LINE_SIZE - 1)) == 0, "TFL_CACHE
 #endif
 
 // ============================================================================
-// Task Pool
+// Global memory pool
 // ============================================================================
 
-/// @brief 控制是否启用 Work 对象池。
+/// @brief 控制全局 MemoryPool 的分配和释放路径，包括 Work 节点和协程帧。
 ///
-/// 启用后，Work 的存储通过共享 DefaultMemoryPool 申请与归还，
-/// 以复用已分配的节点内存并减少频繁 new/delete 带来的分配开销。
-///
-/// 配置值：
-/// - 1：启用 Work 对象池；
-/// - 0：禁用 Work 对象池，退化为直接使用 new/delete。
-///
-/// 默认启用。用户可在包含 taskflowlite 头文件之前自行定义该宏，
-/// 或通过构建系统传入对应的预处理器定义。
-///
-/// @code{.cpp}
-/// #define TFL_ENABLE_TASK_POOL 0
-/// #include <taskflowlite/taskflowlite.hpp>
-/// @endcode
-///
-/// CMake 示例：
-/// @code{.cmake}
-/// target_compile_definitions(target PRIVATE TFL_ENABLE_TASK_POOL=0)
-/// @endcode
+/// 默认值 1 使用共享尺寸档缓存。设为 0 时，所有 MemoryPool 实例直接使用
+/// 系统分配器；显式创建的 BlockPool 和 ObjectPool 继续管理自己的存储。
 ///
 /// @warning 同一程序中所有使用 taskflowlite 的翻译单元必须保持一致配置。
-#ifndef TFL_ENABLE_TASK_POOL
-#define TFL_ENABLE_TASK_POOL 1
+#ifndef TFL_ENABLE_GLOBAL_MEMORY_POOL
+#define TFL_ENABLE_GLOBAL_MEMORY_POOL 1
 #endif
 
-#if TFL_ENABLE_TASK_POOL != 0 && TFL_ENABLE_TASK_POOL != 1
-#error "TFL_ENABLE_TASK_POOL must be defined as 0 or 1"
+#if TFL_ENABLE_GLOBAL_MEMORY_POOL != 0 && TFL_ENABLE_GLOBAL_MEMORY_POOL != 1
+#error "TFL_ENABLE_GLOBAL_MEMORY_POOL must be defined as 0 or 1"
 #endif
 
 
@@ -320,44 +303,6 @@ static_assert(TFL_WORK_PAYLOAD_SIZE > 0, "TFL_WORK_PAYLOAD_SIZE must be greater 
 
 static_assert(TFL_DEFAULT_QUEUE_SIZE > 0, "TFL_DEFAULT_QUEUE_SIZE must be greater than 0");
 static_assert((TFL_DEFAULT_QUEUE_SIZE & (TFL_DEFAULT_QUEUE_SIZE - 1)) == 0, "TFL_DEFAULT_QUEUE_SIZE must be power of 2");
-
-
-// ------------------------------------------------------------------------------------------------
-// 确定无锁指针（如 TaggedHead64）的虚拟地址有效位数
-// ------------------------------------------------------------------------------------------------
-
-#if defined(TF_POINTER_BITS)
-// 用户自定义覆盖
-
-#elif defined(__x86_64__) || defined(_M_X64) || defined(_M_AMD64)
-// 默认 4 级页表（48 位 VA）。
-// 若系统开启了 LA57（5 级页表，57 位 VA），请在编译选项中加入 -DTF_POINTER_BITS=57
-#define TF_POINTER_BITS 48
-
-#elif defined(__aarch64__) || defined(_M_ARM64)
-// 默认 48 位 VA (TTBR0 范围)。
-// 若开启 FEAT_LPA/LPA2 (52 位 VA)，请加入 -DTF_POINTER_BITS=52
-#define TF_POINTER_BITS 48
-
-#elif defined(__riscv) && __riscv_xlen == 64
-#define TF_POINTER_BITS 48   // 兼容 Sv39 与 Sv48
-
-#elif defined(__SIZEOF_POINTER__)
-// GCC / Clang 提供的预处理器安全宏（替代 sizeof）
-#define TF_POINTER_BITS (__SIZEOF_POINTER__ * 8)
-
-#elif defined(_WIN64)
-#define TF_POINTER_BITS 64
-
-#elif defined(_WIN32)
-#define TF_POINTER_BITS 32
-
-#else
-#define TF_POINTER_BITS 32
-#endif
-
-// 编译期断言校验
-static_assert(TF_POINTER_BITS > 0 && TF_POINTER_BITS <= 64, "TF_POINTER_BITS must be between 1 and 64");
 
 
 // ============================================================================

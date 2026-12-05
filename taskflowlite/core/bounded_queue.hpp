@@ -192,7 +192,7 @@ void BoundedQueue<Tp, cap>::push(Tp val, C&& on_failure) noexcept(std::is_nothro
     std::int64_t const top = m_top.load(std::memory_order_acquire);
 
     if (bottom - top >= static_cast<std::int64_t>(cap)) [[unlikely]] {
-        std::invoke(std::forward<C>(on_failure), val);
+        std::invoke(std::forward<C>(on_failure), std::move(val));
         return;
     }
 

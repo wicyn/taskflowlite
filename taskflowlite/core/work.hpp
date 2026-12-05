@@ -84,10 +84,10 @@ class Work : public Immovable<Work> {
     TFL_WORK_SUBCLASS_FRIENDS;
 
 public:
-    /// @brief Work 的非原子属性位、独占执行状态和静态 join weight。
+    /// @brief Work 的非原子属性位和独占执行状态。
     ///
     /// 这些位仅在不存在并发写入的阶段修改；运行期需要修改的状态由当前执行该 Work 的 Worker 独占访问。
-    /// 高位保存行为/独占状态标志，剩余低位保存由强前驱数量编码得到的静态 join weight。
+    /// 高位保存行为标志，静态强前驱数量独立存储。
     struct Properties {
         using type = std::uint32_t;
 
@@ -114,10 +114,10 @@ public:
         /// @brief 所有占用高位的属性与独占运行状态标志。
         static constexpr type FLAG_MASK = IMPLICIT_ANCHOR | PREEMPTED | STRONG;
 
-        /// @brief 静态 join weight 可使用的低位掩码。
+        /// @brief 原有 32 位属性编码中预留的低位掩码。
         static constexpr type JOIN_WEIGHT_MASK = ~FLAG_MASK;
 
-        /// @brief 静态 join weight 在当前位布局下可表示的最大值。
+        /// @brief 原有低位编码可表示的最大值。
         static constexpr type JOIN_WEIGHT_MAX = JOIN_WEIGHT_MASK;
     };
 
@@ -429,10 +429,11 @@ private:
     Work*                               m_next{nullptr};                    ///< 运行期 intrusive 链链接槽；未链接时必须为空，同一时刻只能属于一条运行期链。
     Topology*                           m_topology{nullptr};                ///< 非拥有的执行拓扑上下文；提供停止域、完成状态和强引用计数。
     Work*                               m_parent{nullptr};                  ///< 非拥有的运行期父 Work；当前节点完成时向其归还或转移一个 join slot。
-    Properties::type                    m_properties{Properties::NONE};     ///< 非原子属性、独占运行状态及静态 join weight 的位编码。
+    Properties::type                    m_properties{Properties::NONE};     ///< 非原子属性与独占运行状态。
     std::atomic<Control::type>          m_control{Control::NONE};           ///< 并发控制位；保存异常锚点、异常传播/归档及可选执行检查状态。
-    std::atomic<std::uint32_t>          m_join_counter{0};                  ///< 运行期 join 计数；用于 strong predecessor 到达、动态子任务等待及父节点恢复。
-    std::uint32_t                       m_num_successors{0};                ///< `m_edges` 的后继数量，同时作为 `[后继 | 前驱]` 两个逻辑区间的分割点。
+    std::atomic<std::size_t>            m_join_counter{0};                  ///< 运行期 join 计数；用于 strong predecessor 到达、动态子任务等待及父节点恢复。
+    std::size_t                         m_join_weight{0};                   ///< 最近一次初始化图时计算的强前驱数量。
+    std::size_t                         m_num_successors{0};                ///< `m_edges` 的后继数量，同时作为 `[后继 | 前驱]` 两个逻辑区间的分割点。
     std::vector<Work*>                  m_edges;                            ///< 非拥有的邻接表；静态图布局为 `[后继 | 前驱]`，异步 Work 只保存动态后继。
     std::unique_ptr<SemaphoreData>      m_semaphores;                       ///< 按需分配的信号量约束；保存执行前 acquire 与执行后 release 请求。
     std::unique_ptr<ObserverData>       m_observers;                        ///< 按需分配的观察者集合；在节点执行前后触发生命周期通知。
@@ -496,15 +497,6 @@ private:
             sum += m_edges[i]->_is_strong();
         }
         return sum;
-    }
-
-    /// @brief 从 `m_properties` 低位读取已经编码的静态 join weight。
-    ///
-    /// 高位 FLAG_MASK 与 join weight 共用一个整数；该函数只保留低位计数区域。
-    ///
-    /// @return 编码在 Properties 低位中的 strong predecessor 数量。
-    [[nodiscard]] TFL_FORCE_INLINE Properties::type _join_weight() const noexcept {
-        return m_properties & Properties::JOIN_WEIGHT_MASK;
     }
 
     /// @brief 查询当前 Work 是否已被标记为异常传播路径。
@@ -1595,7 +1587,6 @@ public:
 template <typename... Args>
     requires std::constructible_from<Work, Args...>
 [[nodiscard]] TFL_FORCE_INLINE Work* create_work(Args&&... args) {
-#if TFL_ENABLE_TASK_POOL
     auto return_block = [](void* p) noexcept {
         DefaultMemoryPool::deallocate<sizeof(Work), alignof(Work)>(p);
     };
@@ -1603,22 +1594,15 @@ template <typename... Args>
     Work* work = std::construct_at(static_cast<Work*>(storage.get()), std::forward<Args>(args)...);
     (void)storage.release();
     return work;
-#else
-    return new Work(std::forward<Args>(args)...);
-#endif
 }
 
 TFL_FORCE_INLINE void destroy_work(Work* work) noexcept {
-#if TFL_ENABLE_TASK_POOL
     if (!work) {
         return;
     }
 
     std::destroy_at(work);
     DefaultMemoryPool::deallocate<sizeof(Work), alignof(Work)>(work);
-#else
-    delete work;
-#endif
 }
 
 }  // namespace tfl

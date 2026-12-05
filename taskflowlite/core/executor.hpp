@@ -682,7 +682,7 @@ private:
     /// source 不通过 predecessor join 进入本轮调度，因此这里只检查其后的节点。
     ///
     /// Branch / MultiBranch 等控制流可能使某些路径在上一轮未真正执行，但其
-    /// `m_join_counter` 已被部分前驱递减。本函数以 `_join_weight()` 为基准纠正
+    /// `m_join_counter` 已被部分前驱递减。本函数以 `m_join_weight` 为基准纠正
     /// 这些残留计数，避免下一轮继承上一轮的部分到达状态。
     ///
     /// @param g 要恢复运行期依赖状态的 Graph。
@@ -963,8 +963,6 @@ inline void Executor::_launch_silent_async(Work* work) noexcept {
 
 template <typename R, async_future... Deps>
 inline AsyncFuture<R> Executor::_launch_async(Work* work, ResultSlot<R>* result, const Deps&... deps) noexcept(sizeof...(Deps) == 0) {
-    static_assert(sizeof...(Deps) < std::numeric_limits<std::uint32_t>::max());
-
     TFL_ASSERT(work);
     TFL_ASSERT(result);
     TFL_ASSERT(work->m_edges.empty() && work->m_num_successors == 0);
@@ -1000,7 +998,7 @@ inline AsyncFuture<R> Executor::_launch_async(Work* work, ResultSlot<R>* result,
     _increment_topology();
 
     if constexpr (num_dependencies != 0) {
-        work->m_join_counter.store(static_cast<std::uint32_t>(num_predecessors + 1), std::memory_order_relaxed);
+        work->m_join_counter.store(num_predecessors + 1, std::memory_order_relaxed);
         TFL_TRY {
             work->_register_async_dependencies(predecessors.data(), predecessors.data() + num_predecessors);
         } TFL_CATCH_ALL {
@@ -1184,7 +1182,7 @@ inline void Executor::corun(Ghs&&... ghs) {
     }
 
     // 0 表示子任务全部完成；completed 表示完成通知已经返回。
-    constexpr auto completed = std::numeric_limits<std::uint32_t>::max();
+    constexpr auto completed = std::numeric_limits<std::size_t>::max();
 
     AnchorWork<true> anchor{*this, [](Work& work, Worker&, Executor&, Work*&) noexcept {
                                 work.m_join_counter.notify_one();
@@ -1430,11 +1428,9 @@ TFL_FORCE_INLINE std::size_t Executor::_set_up_graph(Graph& g, Work& parent) noe
             w->m_exception_ptr = nullptr;
         }
 
-        // 重新计算静态 strong predecessor 数量，并写入 Properties 的 join-weight 低位。
+        // 初始计数和后续轮次的复位值均使用图的原生计数宽度。
         const std::size_t join_weight = w->_compute_join_weight();
-        TFL_ASSERT(join_weight <= Work::Properties::JOIN_WEIGHT_MAX);
-
-        w->m_properties = (w->m_properties & Work::Properties::FLAG_MASK) | static_cast<Work::Properties::type>(join_weight);
+        w->m_join_weight = join_weight;
 
         // 初始化所有节点的本轮 join_counter。
         // 包括删除前驱后由非源节点变成的源节点。
@@ -1459,7 +1455,7 @@ TFL_FORCE_INLINE void Executor::_reset_graph_join_counters(Graph& g, std::size_t
 
     for (std::size_t i = num_sources; i < size; ++i) {
         Work* const w = data[i];
-        const auto join_weight = w->_join_weight();
+        const auto join_weight = w->m_join_weight;
 
         if (w->m_join_counter.load(std::memory_order_relaxed) != join_weight) [[unlikely]] {
             w->m_join_counter.store(join_weight, std::memory_order_relaxed);
@@ -1470,7 +1466,7 @@ TFL_FORCE_INLINE void Executor::_reset_graph_join_counters(Graph& g, std::size_t
 TFL_FORCE_INLINE void Executor::_tear_down_task(Work& w, Worker& wr, Work*& cache) noexcept {
     auto* const parent = w.m_parent;
     const std::size_t sz = w.m_num_successors;
-    const auto join_weight = w._join_weight();
+    const auto join_weight = w.m_join_weight;
 
     TFL_ASSERT(cache == nullptr);
 
@@ -1513,7 +1509,7 @@ TFL_FORCE_INLINE void Executor::_tear_down_task(Work& w, Worker& wr, Work*& cach
     for (std::size_t i = 0; i < sz; ++i) {
         Work* const suc = w.m_edges[i];
 
-        TFL_ASSERT(suc->_join_weight() != 0);
+        TFL_ASSERT(suc->m_join_weight != 0);
 
         if (suc->m_join_counter.fetch_sub(1, std::memory_order_acq_rel) == 1) {
             if (cache) {
@@ -1552,7 +1548,7 @@ TFL_FORCE_INLINE void Executor::_tear_down_task(Work& w, Worker& wr, Work*& cach
 
 TFL_FORCE_INLINE void Executor::_tear_down_branch_task(Work& w, Worker& wr, Work*& cache, Work* target) noexcept {
     auto* const parent = w.m_parent;
-    const auto join_weight = w._join_weight();
+    const auto join_weight = w.m_join_weight;
 
     TFL_ASSERT(cache == nullptr);
 
@@ -1571,7 +1567,7 @@ TFL_FORCE_INLINE void Executor::_tear_down_branch_task(Work& w, Worker& wr, Work
         return;
     }
 
-    TFL_ASSERT(target->_join_weight() != 0);
+    TFL_ASSERT(target->m_join_weight != 0);
 
     // 当前 Branch 作为一个 strong predecessor 完成一次到达。
     //
@@ -1590,7 +1586,7 @@ TFL_FORCE_INLINE void Executor::_tear_down_branch_task(Work& w, Worker& wr, Work
 
 TFL_FORCE_INLINE void Executor::_tear_down_multi_branch_task(Work& w, Worker& wr, Work*& cache, SmallVector<Work*>& targets) noexcept {
     auto* const parent = w.m_parent;
-    const auto join_weight = w._join_weight();
+    const auto join_weight = w.m_join_weight;
 
     TFL_ASSERT(cache == nullptr);
 
@@ -1619,7 +1615,7 @@ TFL_FORCE_INLINE void Executor::_tear_down_multi_branch_task(Work& w, Worker& wr
     std::size_t num_ready = 0;
 
     for (Work* const target : targets) {
-        TFL_ASSERT(target->_join_weight() != 0);
+        TFL_ASSERT(target->m_join_weight != 0);
 
         if (target->m_join_counter.fetch_sub(1, std::memory_order_acq_rel) == 1) {
             if (cache) {
@@ -1653,7 +1649,7 @@ TFL_FORCE_INLINE void Executor::_tear_down_multi_branch_task(Work& w, Worker& wr
 
 TFL_FORCE_INLINE void Executor::_tear_down_jump_task(Work& w, Worker& wr, Work*& cache, Work* target) noexcept {
     auto* const parent = w.m_parent;
-    const auto join_weight = w._join_weight();
+    const auto join_weight = w.m_join_weight;
 
     TFL_ASSERT(cache == nullptr);
 
@@ -1684,7 +1680,7 @@ TFL_FORCE_INLINE void Executor::_tear_down_jump_task(Work& w, Worker& wr, Work*&
 
 TFL_FORCE_INLINE void Executor::_tear_down_multi_jump_task(Work& w, Worker& wr, Work*& cache, SmallVector<Work*>& targets) noexcept {
     auto* const parent = w.m_parent;
-    const auto join_weight = w._join_weight();
+    const auto join_weight = w.m_join_weight;
     std::size_t n = targets.size();
 
     TFL_ASSERT(cache == nullptr);

@@ -14,7 +14,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <limits>
 #include <memory>
 #include <ostream>
 #include <string>
@@ -344,8 +343,6 @@ template <typename R>
 template <async_future... Deps>
 AsyncTask<R>& AsyncTask<R>::start(Deps&&... deps) {
     constexpr std::size_t num_dependencies = sizeof...(Deps);
-    static_assert(num_dependencies < std::numeric_limits<std::uint32_t>::max());
-
     Work* const work = m_work;
 
     if (!work) [[unlikely]] {
@@ -407,7 +404,7 @@ AsyncTask<R>& AsyncTask<R>::start(Deps&&... deps) {
 
     if constexpr (num_dependencies != 0) {
         // 保留一个提交保护计数，依赖登记结束前禁止当前任务就绪。
-        work->m_join_counter.store(static_cast<std::uint32_t>(num_predecessors + 1), std::memory_order_relaxed);
+        work->m_join_counter.store(num_predecessors + 1, std::memory_order_relaxed);
         TFL_TRY {
             work->_register_async_dependencies(predecessors.data(), predecessors.data() + num_predecessors);
         } TFL_CATCH_ALL {

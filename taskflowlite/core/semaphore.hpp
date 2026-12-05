@@ -203,7 +203,7 @@ inline std::string_view Semaphore::name() const noexcept {
 template <typename S>
     requires std::constructible_from<std::string, S&&>
 inline Semaphore& Semaphore::name(S&& name) {
-    m_name = std::forward<S>(name);
+    m_name = std::string(std::forward<S>(name));
     return *this;
 }
 
