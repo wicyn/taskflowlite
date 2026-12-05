@@ -1,4 +1,4 @@
-/// @file memory_pool.hpp
+﻿/// @file memory_pool.hpp
 /// @brief 基于尺寸策略与 BlockPool 的全局共享内存池。
 /// @author wicyn
 /// @contact https://github.com/wicyn
@@ -8,68 +8,21 @@
 #pragma once
 
 #include <array>
-#include <atomic>
 #include <bit>
 #include <cstddef>
-#include <memory>
-#include <mutex>
 #include <new>
+#include <utility>
 
 #include "block_pool.hpp"
 #include "macros.hpp"
 #include "size_class.hpp"
-#include "spin_mutex.hpp"
 
 namespace tfl {
 
-namespace detail {
-
-// 一个有序初始化的非模板所有者负责所有尺寸档的析构。这样先构造、稍后才
-// 申请块的静态 Flow 等对象，也会在其使用的池之前析构。登记只在每档首次使用时发生。
-class SharedBlockPools final {
-    struct Entry {
-        Entry* next;
-        void (*destroy)(Entry*) noexcept;
-    };
-    SpinMutex m_mutex;
-    Entry* m_head = nullptr;
-
-public:
-    template <typename Pool>
-    TFL_NO_INLINE Pool& get_or_create(std::atomic<Pool*>& slot, std::size_t bytes,
-                                      std::size_t count, std::size_t align) {
-        struct Owned final : Entry { Pool pool; };
-        std::unique_ptr<Owned> entry{new (std::nothrow) Owned{
-            {nullptr, [](Entry* node) noexcept { delete static_cast<Owned*>(node); }},
-            Pool{bytes, count, align}
-        }};
-        std::lock_guard lock{m_mutex};
-        if (Pool* existing = slot.load(std::memory_order_relaxed)) return *existing;
-        if (!entry) [[unlikely]] {
-            TFL_THROW(std::bad_alloc{});
-        }
-        Pool& pool = entry->pool;
-        entry->next = m_head;
-        m_head = entry.release();
-        slot.store(&pool, std::memory_order_release);
-        return pool;
-    }
-
-    ~SharedBlockPools() {
-        while (auto* entry = m_head) {
-            m_head = entry->next;
-            entry->destroy(entry);
-        }
-    }
-};
-
-inline constinit SharedBlockPools shared_block_pools;
-
-}  // namespace detail
-
 /// @brief 按尺寸策略管理多个固定块大小的 BlockPool。
 ///
-/// 各尺寸等级在首次使用时创建独立的 BlockPool。归还通过块头定位原桶。
+/// 各尺寸等级的 BlockPool 在静态初始化阶段完成构造，Slab 按需分配。
+/// 归还通过块头定位原桶。
 ///
 /// @tparam Policy 尺寸等级策略。
 /// @tparam BucketCount 每个尺寸等级的桶数量，必须为正的 2 的幂。
@@ -129,8 +82,10 @@ public:
     // Runtime allocation
     // ========================================================================
 
-    /// @brief 申请至少 size 字节的原始存储；size 为 0 时返回 nullptr。
+    /// @brief 申请至少 size 字节的原始存储。
+    /// @param size 请求分配的字节数。
     /// @param align 正的 2 的幂，且为平台支持的对齐值。
+    /// @return 分配的存储地址；size 为 0 时返回 nullptr。
     /// @throws std::bad_alloc 分配失败或对齐参数无效（禁用异常时终止）。
     [[nodiscard]] static TFL_FORCE_INLINE void* allocate(
         std::size_t size, std::size_t align = alignment) {
@@ -207,6 +162,7 @@ public:
     [[nodiscard]] static constexpr std::size_t capacity(
         std::size_t size, std::size_t align = alignment) noexcept {
         TFL_ASSERT(std::has_single_bit(align));
+
         if (!_pooled(size, align)) {
             return size;
         }
@@ -228,14 +184,23 @@ private:
         return count != 0 ? count : 1;
     }
 
-    [[nodiscard]] static TFL_FORCE_INLINE pool_type& _pool(std::size_t index) {
-        auto& slot = s_pools[index];
-        if (pool_type* pool = slot.load(std::memory_order_acquire)) [[likely]] return *pool;
-        const auto bytes = traits_type::size(index);
-        return detail::shared_block_pools.get_or_create(slot, bytes, _blocks_per_slab(bytes), alignment);
+    /// @brief 连续存储各尺寸等级的 BlockPool。
+    /// @note 通过参数包展开直接构造各池，不进行复制、移动或 Slab 预分配。
+    struct PoolTable {
+        std::array<pool_type, class_count> pools;
+
+        template <std::size_t... I>
+        constexpr explicit PoolTable(std::index_sequence<I...>)
+            : pools{pool_type{traits_type::size(I), _blocks_per_slab(traits_type::size(I)), alignment, false}...} {}
+    };
+
+    /// @brief 直接获取指定尺寸等级的 BlockPool。
+    /// @pre index < class_count。
+    [[nodiscard]] static TFL_FORCE_INLINE pool_type& _pool(std::size_t index) noexcept {
+        return s_pools.pools[index];
     }
 
-    inline static constinit std::array<std::atomic<pool_type*>, class_count> s_pools{};
+    inline static constinit PoolTable s_pools{std::make_index_sequence<class_count>{}};
 
     // ========================================================================
     // Allocation routing
