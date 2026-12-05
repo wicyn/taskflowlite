@@ -1,23 +1,26 @@
 ﻿/// @file 03_loop.cpp
 /// @brief 演示任务图循环执行——async(flow, N) 固定次数循环与 async(flow, predicate) 条件谓词循环。
 
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <iostream>
 #include <syncstream>
 
-int main() {
+static int run_example() {
     std::osyncstream(std::cout) << "=== Example 03: Loop Execution ===\n";
     tfl::Executor executor(4);
 
     // 模式 1：固定次数循环
     {
         tfl::Flow flow;
-        flow.emplace([c = 0]() mutable {
+        int c = 0;
+        flow.emplace([&c] {
             std::osyncstream(std::cout) << "Fixed Iteration #" << ++c << "\n";
         });
 
         std::osyncstream(std::cout) << "--- Running flow 3 times ---\n";
-        executor.async(flow, 3ULL).wait();
+        executor.async(flow, 3ULL).get();
+        if (c != 3) return 1;
     }
 
     // 模式 2：条件谓词循环
@@ -31,11 +34,16 @@ int main() {
         });
 
         std::osyncstream(std::cout) << "\n--- Running flow until state >= 30 ---\n";
-        executor.async(flow, [&state]() noexcept {
+        executor.async(flow, [&state](std::uint64_t) noexcept {
             return state >= 30;
-        }).wait();
+        }).get();
+        if (state != 30) return 1;
     }
 
     std::osyncstream(std::cout) << "Loop examples complete!\n";
     return 0;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

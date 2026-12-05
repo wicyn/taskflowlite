@@ -186,3 +186,61 @@ TEST_CASE("corun: Runtime and TaskGroup inherit stop, Executor is independent", 
     REQUIRE(parent.start().get());
     REQUIRE(count == 2);
 }
+
+TEST_CASE("Multiple graphs share a completion boundary in every submission context", "[corun][runtime][task-group][coro]") {
+    tfl::Executor executor(GENERATE(1, 4));
+    const int scope = GENERATE(0, 1, 2, 3, 4, 5, 6);
+    int a = 0, b = 0;
+    auto left = make_flow(a);
+    auto right = make_flow(b);
+    tfl::Flow empty;
+    auto scoped = [&](auto& owner, bool asynchronous) {
+        if (asynchronous) {
+            owner.run(empty, left, right);
+            owner.cowait();
+        } else {
+            owner.corun(left, tfl::Flow{}, right);
+        }
+    };
+    if (scope == 0) {
+        executor.corun(left.graph(), empty, right);
+    } else if (scope == 5) {
+        executor.async([&](tfl::Coro& coro) -> tfl::CoroTask<> {
+            auto graphs = coro.run(left, tfl::Flow{}, std::move(right));
+            co_await graphs;
+            co_await graphs;
+            co_await coro.run(empty, tfl::Flow{});
+        }).get();
+        REQUIRE(right.empty());
+    } else if (scope == 6) {
+        executor.async([&] { executor.corun(empty, right, left); }).get();
+    } else {
+        executor.async([&](tfl::Runtime& rt) {
+            if (scope <= 2) scoped(rt, scope == 2);
+            else {
+                tfl::TaskGroup group(rt);
+                scoped(group, scope == 4);
+            }
+        }).get();
+    }
+    const int expected = scope == 5 ? 4 : 2;
+    REQUIRE(a == expected);
+    REQUIRE(b == expected);
+}
+
+TEST_CASE("Coro: run propagates a graph failure and can start a fresh operation", "[coro][corun][exception]") {
+    tfl::Executor executor(GENERATE(1, 4));
+    int calls = 0;
+    auto recovery = make_flow(calls);
+    tfl::Flow failing;
+    failing.emplace([] { throw std::runtime_error("graph error"); });
+    auto result = executor.async([&](tfl::Coro& coro) -> tfl::CoroTask<bool> {
+        bool caught = false;
+        try { co_await coro.run(failing); }
+        catch (const std::runtime_error& error) { caught = std::string_view(error.what()) == "graph error"; }
+        co_await coro.run(recovery);
+        co_return caught;
+    });
+    REQUIRE(result.get());
+    REQUIRE(calls == 2);
+}

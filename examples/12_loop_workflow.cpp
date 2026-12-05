@@ -1,6 +1,7 @@
 ﻿/// @file 12_loop_workflow.cpp
 /// @brief 演示如何利用 Jump 节点构建合法的带环拓扑（状态机/循环迭代）
 
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <iostream>
 #include <syncstream>
@@ -71,13 +72,17 @@ void build_training_loop() {
 
     std::osyncstream(std::cout) << "=== Starting Loop Workflow ===\n";
     tfl::Executor executor(4);
-    executor.async(flow).wait();
+    executor.async(flow).get();
 
     // 如果你通过 Task::dump 打印，你会看到生成的 D2 图代码中完美包含了一个后向反馈箭头。
     // std::osyncstream(std::cout) << "\n=== D2 Graph Diagram ===\n" << init.dump() << "\n";
 }
 
-int main() {
+static int run_example() {
     build_training_loop();
     return 0;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

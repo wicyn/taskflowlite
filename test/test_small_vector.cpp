@@ -47,8 +47,9 @@ T random_value(std::mt19937& random) {
 }
 
 template <typename T, std::size_t N>
-void differential_sequence() {
-    std::mt19937 random(0x5A17u + static_cast<unsigned>(N));
+void differential_sequence(std::uint32_t seed) {
+    std::mt19937 random(seed + static_cast<std::uint32_t>(N));
+    CAPTURE(seed);
     tfl::SmallVector<T, N> actual;
     std::vector<T> expected;
     for (unsigned step = 0; step < 1200; ++step) {
@@ -124,6 +125,7 @@ void differential_sequence() {
             CHECK(copy.empty());
             break;
         }
+        default: FAIL("Unknown generated case");
         }
         check_values(actual, expected);
     }
@@ -234,15 +236,17 @@ struct alignas(128) AlignedValue {
 }  // namespace
 
 TEST_CASE("SmallVector integer operations match std::vector", "[small_vector][random]") {
-    differential_sequence<int, 0>();
-    differential_sequence<int, 2>();
-    differential_sequence<int, 8>();
+    const auto seed = GENERATE(0x5A17u, Catch::getSeed());
+    differential_sequence<int, 0>(seed);
+    differential_sequence<int, 2>(seed);
+    differential_sequence<int, 8>(seed);
 }
 
 TEST_CASE("SmallVector string operations match std::vector", "[small_vector][random]") {
-    differential_sequence<std::string, 0>();
-    differential_sequence<std::string, 2>();
-    differential_sequence<std::string, 8>();
+    const auto seed = GENERATE(0x5A17u, Catch::getSeed());
+    differential_sequence<std::string, 0>(seed);
+    differential_sequence<std::string, 2>(seed);
+    differential_sequence<std::string, 8>(seed);
 }
 
 TEST_CASE("SmallVector zero capacity empty operations and bounds", "[small_vector]") {

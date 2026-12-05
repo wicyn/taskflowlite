@@ -79,9 +79,8 @@ TEST_CASE("Subflow: predicate-driven loop", "[subflow][predicate]") {
     inner.emplace([&] { hits.fetch_add(1); });
 
     tfl::Flow main_flow;
-    int loops = 0;
-    main_flow.emplace(std::move(inner), [&loops]() mutable noexcept {
-        return loops++ >= TARGET;  // 返回 true 表示 TARGET 次迭代后停止
+    main_flow.emplace(std::move(inner), [](std::uint64_t iteration) noexcept {
+        return iteration >= TARGET;  // 返回 true 表示 TARGET 次迭代后停止
     });
 
     env.executor.async(main_flow).wait();

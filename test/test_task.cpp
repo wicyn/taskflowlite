@@ -312,30 +312,31 @@ TEST_CASE("Task: clear_acquires/releases", "[task][semaphore][clear]") {
 }
 
 // ============================================================================
-// SECTION 8: work 重绑定的 callable 协议
+// SECTION 8: 构造并连接不同执行协议的节点
 // ============================================================================
 
-/// @test [task][work] 占位符可重绑各协议，依赖边保持不变。
-TEST_CASE("Task: work rebinds callable protocols without losing edges", "[task][work]") {
+/// @test [task][work] 各类节点都能建立后继关系。
+TEST_CASE("Task: callable protocols preserve successor edges", "[task][work]") {
     TestEnv env;
     const int kind = GENERATE(0, 1, 2, 3, 4, 5, 6, 7, 8);
     tfl::Flow inner, flow;
     int count = 0;
     (void)inner.emplace([&] { ++count; });
-    auto task = flow.placeholder();
+    tfl::Task task;
     auto finish = flow.emplace([&] { count += 10; });
-    task.precede(finish);
     switch (kind) {
-        case 0: task.work([&] { ++count; }); break;
-        case 1: task.work([&](tfl::Runtime&) { ++count; }); break;
-        case 2: task.work([&](tfl::Branch& branch) { ++count; branch.select(0); }); break;
-        case 3: task.work([&](tfl::MultiBranch& branch) { ++count; branch.select(0); }); break;
-        case 4: task.work([&](tfl::Jump& jump) { ++count; jump.select(0); }); break;
-        case 5: task.work([&](tfl::MultiJump& jump) { ++count; jump.select(0); }); break;
-        case 6: task.work([&](tfl::SubFlow& sf) { (void)sf.emplace([&] { ++count; }); sf.run(); }); break;
-        case 7: task.work(inner); break;
-        case 8: task.work(inner, 2ULL); break;
+        case 0: task = flow.emplace([&] { ++count; }); break;
+        case 1: task = flow.emplace([&](tfl::Runtime&) { ++count; }); break;
+        case 2: task = flow.emplace([&](tfl::Branch& branch) { ++count; branch.select(0); }); break;
+        case 3: task = flow.emplace([&](tfl::MultiBranch& branch) { ++count; branch.select(0); }); break;
+        case 4: task = flow.emplace([&](tfl::Jump& jump) { ++count; jump.select(0); }); break;
+        case 5: task = flow.emplace([&](tfl::MultiJump& jump) { ++count; jump.select(0); }); break;
+        case 6: task = flow.emplace([&](tfl::SubFlow& sf) { (void)sf.emplace([&] { ++count; }); sf.run(); }); break;
+        case 7: task = flow.emplace(inner); break;
+        case 8: task = flow.emplace(inner, 2ULL); break;
+        default: FAIL("Unknown generated case");
     }
+    task.precede(finish);
     REQUIRE(task.num_successors() == 1);
     env.executor.async(flow).get();
     REQUIRE(count == (kind == 8 ? 12 : 11));

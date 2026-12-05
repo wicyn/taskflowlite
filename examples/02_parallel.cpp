@@ -2,12 +2,13 @@
 /// @brief 演示数据并行——通过 emplace 可变参数一次创建多个任务，利用 atomic 统计完成数。
 ///   展示 [&] 引用捕获与 [id, base] 值捕获混用的经典模式。
 
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <iostream>
 #include <atomic>
 #include <syncstream>
 
-int main() {
+static int run_example() {
     std::osyncstream(std::cout) << "=== Example 02: Parallel Tasks ===\n";
     tfl::Executor executor(4);
     tfl::Flow flow;
@@ -38,8 +39,12 @@ int main() {
         }
         );
 
-    executor.async(flow).wait();
+    executor.async(flow).get();
 
     std::osyncstream(std::cout) << "Executed " << counter.load() << " parallel tasks\n";
-    return 0;
+    return counter.load() == 4 ? 0 : 1;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
       with:
         fetch-depth: 0
     # Formatting remains an optional local tool, not a CI requirement.
@@ -31,30 +31,31 @@ jobs:
       run: cmake -P .github/scripts/check_build_options.cmake
 
   clang-tidy:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
       with:
         fetch-depth: 0
-    - name: Install Clang
-      # 使用 Ubuntu 24.04 自带仓库，不混入其他发行版的软件源。
+    - name: Check LLVM tools
       run: |
-        sudo apt-get update -qq
-        sudo apt-get install -y -qq clang-18 clang-tidy-18 ninja-build
+        clang++-22 --version
+        clang-tidy-22 --version
     - name: Configure
-      run: cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=clang++-18
+      run: cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=clang++-22
            -DCMAKE_BUILD_TYPE=Debug -DTFL_BUILD_TESTS=ON -DTFL_BUILD_BENCHMARKS=ON
            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
     - name: Check changed translation units
-      run: python3 .github/scripts/check_cpp.py tidy
+      shell: bash
+      run: python3 .github/scripts/check_cpp.py tidy 2>&1 | tee build/clang-tidy.log
     - name: Upload failure logs
       if: failure()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: clang-tidy
         path: |
+          build/clang-tidy.log
           build/**/CMakeConfigureLog.yaml
           build/**/CMakeError.log
           build/**/LastTest.log
@@ -69,25 +70,30 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include-dir: [ include, tfl-headers ]
+        include:
+          - { include-dir: include, cxx-standard: 17 }
+          - { include-dir: tfl-headers, cxx-standard: 23 }
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
     - name: Configure library
       run: cmake -S . -B build/library -DCMAKE_INSTALL_PREFIX="$PWD/build/install"
            -DCMAKE_INSTALL_INCLUDEDIR=${{ matrix.include-dir }}
            -DTFL_BUILD_EXAMPLES=OFF -DTFL_BUILD_TESTS=OFF -DTFL_BUILD_BENCHMARKS=OFF
     - name: Install
       run: cmake --install build/library
+    - name: Relocate installed package
+      run: cmake -E rename build/install build/relocated
     - name: Configure consumer
       run: cmake -S .github/tests/consumer -B build/consumer
-           -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/build/install"
+           -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=${{ matrix.cxx-standard }}
+           -DCMAKE_PREFIX_PATH="$PWD/build/relocated" -DTFL_CONSUMER_README=ON
     - name: Build and run consumer
       run: |
         cmake --build build/consumer --parallel 4
         ctest --test-dir build/consumer --output-on-failure --no-tests=error
     - name: Upload failure logs
       if: failure()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: install-${{ matrix.include-dir }}
         path: |
@@ -103,18 +109,18 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
     - name: Configure as a subproject
       run: cmake -S .github/tests/consumer -B build -DCMAKE_BUILD_TYPE=Release
            -DTFL_CONSUMER_SUBPROJECT=ON -DTFL_BUILD_EXAMPLES=OFF
            -DTFL_BUILD_TESTS=ON -DTFL_BUILD_BENCHMARKS=ON -DTFL_NATIVE_ARCH=ON
     - name: Build benchmarks and consumer
-      run: cmake --build build --target bench_taskflowlite bench_taskflow bench_core test_consumer --parallel 4
+      run: cmake --build build --target bench_taskflowlite bench_taskflow bench_core bench_memory_pool test_consumer --parallel 4
     - name: Run correctness smoke and consumer
       run: ctest --test-dir build -R '^(benchmark[.]|consumer$)' --output-on-failure --no-tests=error
     - name: Upload failure logs
       if: failure()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: benchmarks
         path: |
@@ -129,7 +135,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
     - name: Install Doxygen
       run: |
         sudo apt-get update -qq
@@ -138,9 +144,10 @@ jobs:
       run: |
         cmake -S . -B build -DTFL_BUILD_EXAMPLES=OFF -DTFL_BUILD_DOCS=ON
         cmake --build build --target GenerateDocs
+        test -s build/documentation/doxygen/html/index.html
     - name: Upload failure logs
       if: failure()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: documentation
         path: |

@@ -1,24 +1,40 @@
-/// @brief 观察者异常通过任务结果报告；同一节点的其他观察者仍会收到通知。
+/// @file 39_observer_errors.cpp
+/// @brief 在 noexcept 观察回调内保存诊断错误，图完成后由调用线程处理。
+#include "../tools/run_program.hpp"
 #include <taskflowlite/taskflowlite.hpp>
+#include <exception>
 #include <iostream>
 #include <stdexcept>
 
 struct Observer final : tfl::TaskObserver {
-    void on_before(tfl::WorkerView) override { throw std::runtime_error("trace unavailable"); }
-    void on_after(tfl::WorkerView) override {}
+    // 本示例只为一个单次执行的节点注册此实例。
+    std::exception_ptr error;
+    void on_before(tfl::WorkerView) noexcept override {
+        try {
+            throw std::runtime_error("trace unavailable");
+        } catch (...) {
+            error = std::current_exception();
+        }
+    }
+    void on_after(tfl::WorkerView) noexcept override {}
 };
 
-int main() {
+static int run_example() {
     tfl::Executor executor(1);
     tfl::Flow flow;
     int calls = 0;
     auto task = flow.emplace([&] { ++calls; });
-    (void)task.register_observer<Observer>();
+    auto observer = task.register_observer<Observer>();
+    executor.corun(flow);
+    if (!observer->error) return 1;
     try {
-        executor.corun(flow);
+        std::rethrow_exception(observer->error);
     } catch (const std::runtime_error& error) {
         std::cout << "Observer error: " << error.what() << '\n';
         return calls == 1 ? 0 : 1;
     }
-    return 1;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

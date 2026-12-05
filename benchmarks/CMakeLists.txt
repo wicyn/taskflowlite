@@ -95,7 +95,10 @@ source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES bench_taskflow.cpp)
 add_executable(bench_core bench_core.cpp bench_common.hpp)
 target_link_libraries(bench_core PRIVATE TaskflowLite::taskflowlite tfl_internal_flags)
 
-set(BENCHMARKS bench_taskflowlite bench_taskflow bench_core)
+add_executable(bench_memory_pool bench_memory_pool.cpp bench_common.hpp)
+target_link_libraries(bench_memory_pool PRIVATE TaskflowLite::taskflowlite tfl_internal_flags)
+
+set(BENCHMARKS bench_taskflowlite bench_taskflow bench_core bench_memory_pool)
 if(TFL_BUILD_TESTS)
     enable_testing()
     foreach(b ${BENCHMARKS})
@@ -134,7 +137,7 @@ set_target_properties(run_all_benchmarks PROPERTIES FOLDER "Run")
 # 状态摘要
 # ──────────────────────────────────────────────────────────────────────────────
 message(STATUS "-- TaskflowLite Benchmarks --------------------")
-message(STATUS "  Targets       : bench_taskflowlite / bench_taskflow / bench_core")
+message(STATUS "  Targets       : bench_taskflowlite / bench_taskflow / bench_core / bench_memory_pool")
 message(STATUS "  Taskflow src  : ${TFL_TASKFLOW_SOURCE}")
 message(STATUS "  Taskflow path : ${taskflow_SOURCE_DIR}")
 message(STATUS "  Run all       : run_all_benchmarks")

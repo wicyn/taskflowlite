@@ -1,5 +1,5 @@
 /// @file test_flow_builder.cpp
-/// @brief FlowBuilder 测试 —— 占位符、重绑定、线性连边、删除和参数包。
+/// @brief FlowBuilder 测试 —— 占位符、静态节点、线性连边、删除和参数包。
 
 #include "test_common.hpp"
 #include <array>
@@ -28,6 +28,7 @@ TEST_CASE("FlowBuilder: linearize overloads preserve order", "[builder][lineariz
     case 2: flow.linearize(tasks); break;
     case 3: flow.linearize(std::span{tasks}); break;
     case 4: flow.linearize(std::list<tfl::Task>{a, b, c}); break;
+    default: FAIL("Unknown generated case");
     }
     flow.linearize(std::array<tfl::Task, 0>{});
     flow.linearize(std::array{a});
@@ -55,22 +56,23 @@ TEST_CASE("FlowBuilder: erase maintains both edge directions", "[builder][erase]
     REQUIRE(other.size() == 1);
 }
 
-/// @test [builder][placeholder] 占位符先连边再绑定 callable，节点身份和名称保持。
-TEST_CASE("FlowBuilder: placeholders can be rebound after linking", "[builder][placeholder]") {
+/// @test [builder][placeholder] 占位节点传播依赖，可跨轮复用。
+TEST_CASE("FlowBuilder: a named placeholder orders its neighbours across runs", "[builder][placeholder]") {
     TestEnv env;
     tfl::Flow flow;
     int result = 0;
-    auto a = flow.placeholder().name("first");
-    auto b = flow.placeholder().name("second");
-    a.precede(b);
-    const auto identity = a.hash_value();
-    REQUIRE(a.type() == tfl::TaskType::Placeholder);
-    a.work([&] { result = 20; });
-    b.work([&] { result += 22; });
-    REQUIRE(a.hash_value() == identity);
-    REQUIRE(a.name() == "first");
-    env.executor.async(flow).get();
-    REQUIRE(result == 42);
+    auto first = flow.emplace([&] { result = 20; });
+    auto barrier = flow.placeholder().name("barrier");
+    auto last = flow.emplace([&] { result += 22; });
+    flow.linearize(first, barrier, last);
+    const auto identity = barrier.hash_value();
+    for (int run = 0; run < 2; ++run) {
+        env.executor.async(flow).get();
+        REQUIRE(result == 42);
+        REQUIRE(barrier.hash_value() == identity);
+        REQUIRE(barrier.type() == tfl::TaskType::Placeholder);
+        REQUIRE(barrier.name() == "barrier");
+    }
 }
 
 // ============================================================================

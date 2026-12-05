@@ -1,11 +1,12 @@
 ﻿/// @file 26_task_group.cpp
 /// @brief 演示 TaskGroup：作用域等待、Future 依赖与局部异常恢复。
 
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <iostream>
 #include <stdexcept>
 #include <syncstream>
-int main() {
+static int run_example() {
     std::osyncstream(std::cout) << "=== Example 26: TaskGroup ===\n";
     tfl::Executor executor(1);  // 一个 worker 也能通过协作等待执行子任务
     auto result = executor.async([](tfl::Runtime& rt) {
@@ -30,4 +31,8 @@ int main() {
         }
     }).get();
     return result.get() == 42 && recovered ? 0 : 1;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

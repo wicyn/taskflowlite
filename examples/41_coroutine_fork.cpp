@@ -1,8 +1,9 @@
 /// @brief Coroutine child work, completion dependencies and cooperative join.
+#include "../tools/run_program.hpp"
 #include <taskflowlite/taskflowlite.hpp>
 #include <iostream>
 
-int main() {
+static int run_example() {
     tfl::Executor executor(1);
     auto result = executor.async([](tfl::Coro& coro) -> tfl::CoroTask<int> {
         auto left = co_await coro.fork([] { return 20; });
@@ -15,4 +16,8 @@ int main() {
     const int value = result.get();
     std::cout << "Fork/join result: " << value << '\n';
     return value == 42 ? 0 : 1;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

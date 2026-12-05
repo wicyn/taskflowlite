@@ -2,32 +2,48 @@
 /// @brief SharedWorkStack ownership, publication, batches and concurrent consumption.
 #include "test_common.hpp"
 #include "../taskflowlite/core/shared_work_stack.hpp"
-#include <array>
+#include <deque>
+#include <set>
 #include <barrier>
 #include <unordered_map>
 
+namespace {
+struct QueueNodes {
+    tfl::Flow graph_owner;
+    std::deque<tfl::Work> nodes;
+    std::vector<tfl::Work*> pointers;
+
+    explicit QueueNodes(std::size_t count) {
+        pointers.reserve(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            auto& node = nodes.emplace_back(std::in_place_type<tfl::PlaceholderInvoker>, &graph_owner.graph());
+            pointers.push_back(&node);
+        }
+    }
+};
+} // namespace
+
 TEST_CASE("SharedWorkStack: empty, batches and node reuse", "[queue][shared][unit]") {
     tfl::SharedWorkStack queue;
-    std::array<tfl::Work, 7> nodes;
-    std::array<tfl::Work*, 7> pointers;
-    for (std::size_t i = 0; i < nodes.size(); ++i) pointers[i] = &nodes[i];
+    QueueNodes owner(7);
+    auto* pointers = owner.pointers.data();
     REQUIRE(queue.empty());
     REQUIRE(queue.size() == 0);
     REQUIRE(queue.steal() == nullptr);
 
     for (int round = 0; round < 10; ++round) {
         queue.push(pointers[0]);
-        queue.push(pointers.begin() + 1, 3);
-        queue.push(&nodes[4], &nodes[4], 1); // Public prelinked overload, singleton chain.
-        queue.push(pointers.begin() + 5, 2);
+        queue.push(pointers + 1, 3);
+        queue.push(pointers[4], pointers[4], 1); // Public prelinked overload, singleton chain.
+        queue.push(pointers + 5, 2);
         REQUIRE(queue.size() == 7);
         std::set<tfl::Work*> received;
-        for (std::size_t i = 0; i < nodes.size(); ++i) {
+        for (std::size_t i = 0; i < owner.nodes.size(); ++i) {
             auto* work = queue.steal();
             REQUIRE(work != nullptr);
             REQUIRE(received.insert(work).second);
         }
-        REQUIRE(received == std::set<tfl::Work*>(pointers.begin(), pointers.end()));
+        REQUIRE(received == std::set<tfl::Work*>(pointers, pointers + owner.nodes.size()));
         REQUIRE(queue.size() == 0);
         REQUIRE(queue.empty());
         REQUIRE(queue.steal() == nullptr);
@@ -36,12 +52,12 @@ TEST_CASE("SharedWorkStack: empty, batches and node reuse", "[queue][shared][uni
 }
 
 TEST_CASE("SharedWorkStack: destruction leaves borrowed Work alive", "[queue][shared][unit]") {
-    tfl::Work work;
+    QueueNodes owner(1);
     {
         tfl::SharedWorkStack queue;
-        queue.push(&work);
+        queue.push(owner.pointers.front());
     }
-    REQUIRE(work.empty());
+    REQUIRE(owner.nodes.front().type() == tfl::TaskType::Placeholder);
     STATIC_REQUIRE_FALSE(std::is_copy_constructible_v<tfl::SharedWorkStack>);
     STATIC_REQUIRE_FALSE(std::is_move_constructible_v<tfl::SharedWorkStack>);
 }
@@ -51,13 +67,12 @@ TEST_CASE("SharedWorkStack: multiple producers and thieves publish every payload
     constexpr std::size_t count = 8192;
     constexpr std::size_t producers = 4;
     constexpr std::size_t thieves = 4;
-    auto nodes = std::make_unique<tfl::Work[]>(count);
-    std::vector<tfl::Work*> pointers(count);
+    QueueNodes owner(count);
+    auto* pointers = owner.pointers.data();
     std::unordered_map<tfl::Work*, std::size_t> indexes;
     std::vector<int> payload(count, 0);
     std::vector<std::atomic<unsigned>> seen(count);
     for (std::size_t i = 0; i < count; ++i) {
-        pointers[i] = &nodes[i];
         indexes.emplace(pointers[i], i);
     }
     const auto& lookup = indexes; // Only const lookups during concurrent access.
@@ -74,7 +89,7 @@ TEST_CASE("SharedWorkStack: multiple producers and thieves publish every payload
             for (std::size_t i = p * count / producers; i < end; i += 8) {
                 // Writes happen after the start barrier; queue publication must expose them.
                 for (std::size_t j = i; j < i + 8; ++j) payload[j] = static_cast<int>(j + 1);
-                if ((i / 8) % 2 == 0) queue.push(pointers.begin() + i, 8);
+                if ((i / 8) % 2 == 0) queue.push(pointers + i, 8);
                 else for (std::size_t j = i; j < i + 8; ++j) queue.push(pointers[j]);
             }
         });

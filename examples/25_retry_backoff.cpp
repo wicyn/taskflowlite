@@ -1,45 +1,44 @@
-﻿/// @file 19_retry_backoff.cpp
-/// @brief 演示 Jump 实现生产级 "错误重试 + 指数退避" 模式。
+﻿/// @file 25_retry_backoff.cpp
+/// @brief 演示 Jump 实现 "错误重试 + 指数退避" 模式。
 ///
 /// 应用场景：调用不稳定的外部服务（HTTP API、消息队列、远端 DB），失败时
 /// 不立即重试以免雪崩，而是按指数级时间间隔退避（100ms → 200ms → 400ms ...）。
 ///
 /// 拓扑设计（Jump 自环 + Branch 终态分流）：
 ///
-///     entry ──▶ call ──▶ check ──┬──▶ success      (Branch 索引 0)
+///     entry ──▶ call ──▶ check ──┬──▶ success ──▶ cleanup (分支 0)
 ///                ▲                │
 ///                │    backoff     ├──▶ backoff     (Branch 索引 1)
 ///                └──── jmp(call) ─┘    │
-///                                      └──▶ jmp.select_if(name=="call")
+///                                 └──▶ fail ─────▶ cleanup (分支 2)
 ///
 ///     check 是 Branch（决策成功路径还是失败路径）；
 ///     backoff 是 Jump（睡一段时间后跳回 call 再试一次）。
 ///
-/// 关键设计要点：
-///   1. 把 "决策" 和 "等待" 拆成两个节点 —— Branch 不能 sleep（会卡 worker），
-///      backoff 节点单独承担睡眠责任，便于做超时控制；
-///   2. 重试上限由 retries++ 计数器在 check 里判断，超过上限走 fail 终态；
-///   3. 指数退避时间在 backoff 节点里读 retries 计算 100 * 2^k ms。
+/// 本例在 backoff 节点中休眠，期间占用当前 Worker。call 统计调用次数，
+/// check 按结果与次数选择后继。success 和 fail 互斥，分别跳到 cleanup。
 
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <iostream>
 #include <atomic>
 #include <thread>
 #include <chrono>
-#include <random>
-#include <string>
+#include <algorithm>
 #include <syncstream>
-int main() {
-    std::osyncstream(std::cout) << "=== Example 19: Retry with Exponential Backoff ===\n\n";
 
-    tfl::Executor executor(4);
+enum class Service { recovers, unavailable };
+
+static bool run_retry(tfl::Executor& executor, Service service) {
     tfl::Flow flow;
     flow.name("Retry_Backoff");
 
     // 共享上下文
     std::atomic<int>  attempts{0};      // 当前已尝试次数
     std::atomic<bool> succeeded{false}; // 最终是否成功
-    constexpr int MAX_RETRIES = 5;      // 最多重试次数
+    const int max_attempts = service == Service::recovers ? 5 : 3;
+    int cleanups = 0;
+    bool success_path = false, failure_path = false;
 
     // ─────────────────────────────────────────────────────────
     // 1. entry：初始化
@@ -50,14 +49,14 @@ int main() {
     }).name("entry");
 
     // ─────────────────────────────────────────────────────────
-    // 2. call：模拟外部调用 —— 前 3 次失败，第 4 次成功
+    // 2. call：可恢复的服务在第四次调用时成功。
     // ─────────────────────────────────────────────────────────
-    auto call = flow.emplace([&attempts, &succeeded] {
+    auto call = flow.emplace([&attempts, &succeeded, service] {
         const int n = attempts.fetch_add(1) + 1;
         std::osyncstream(std::cout) << "[call]  Attempt " << n << "... ";
 
         // 模拟前 3 次失败、第 4 次成功
-        if (n < 4) {
+        if (service == Service::unavailable || n < 4) {
             std::osyncstream(std::cout) << "FAILED (connection timeout)\n";
             succeeded.store(false);
         } else {
@@ -74,11 +73,11 @@ int main() {
     //     1 → backoff   （失败但还能重试）
     //     2 → fail      （重试次数耗尽）
     // ─────────────────────────────────────────────────────────
-    auto check = flow.emplace([&attempts, &succeeded, MAX_RETRIES](tfl::Branch& br) {
+    auto check = flow.emplace([&attempts, &succeeded, max_attempts](tfl::Branch& br) {
         if (succeeded.load()) {
             br.select(0);                   // → success
-        } else if (attempts.load() >= MAX_RETRIES) {
-            std::osyncstream(std::cout) << "[check] Max retries (" << MAX_RETRIES
+        } else if (attempts.load() >= max_attempts) {
+            std::osyncstream(std::cout) << "[check] Max retries (" << max_attempts
                       << ") reached, giving up\n";
             br.select(2);                   // → fail
         } else {
@@ -109,17 +108,22 @@ int main() {
     // ─────────────────────────────────────────────────────────
     // 5. 终态节点
     // ─────────────────────────────────────────────────────────
-    auto success = flow.emplace([&attempts] {
+    auto success = flow.emplace([&](tfl::Jump& jump) {
+        success_path = true;
+        jump.select(0);
         std::osyncstream(std::cout) << "[success] Service call succeeded (total " << attempts.load()
                   << " attempts)\n";
     }).name("success");
 
-    auto fail = flow.emplace([&attempts] {
+    auto fail = flow.emplace([&](tfl::Jump& jump) {
+        failure_path = true;
+        jump.select(0);
         std::osyncstream(std::cout) << "[fail]   Permanently failed (retried " << attempts.load()
                   << " times, manual intervention recommended)\n";
     }).name("fail");
 
-    auto cleanup = flow.emplace([] {
+    auto cleanup = flow.emplace([&cleanups] {
+        ++cleanups;
         std::osyncstream(std::cout) << "[cleanup] Releasing connection resources / writing audit log\n";
     }).name("cleanup");
 
@@ -139,46 +143,21 @@ int main() {
     success.precede(cleanup);
     fail.precede(cleanup);
 
-    // ─────────────────────────────────────────────────────────
-    // 7. 执行 —— 测两个场景
-    // ─────────────────────────────────────────────────────────
-    std::osyncstream(std::cout) << "\n--- Scenario 1: Succeeds on 4th try ---\n";
-    executor.async(flow).wait();
+    executor.async(flow).get();
+    const bool recovered = service == Service::recovers;
+    return cleanups == 1 && succeeded == recovered && success_path == recovered &&
+           failure_path == !recovered && attempts == (recovered ? 4 : max_attempts);
+}
 
-    std::osyncstream(std::cout) << "\n--- Scenario 2: Eventual failure (modified logic: always fails) ---\n";
-    // 重新构造一个新 Flow，模拟永远失败
-    {
-        tfl::Flow flow2;
-        std::atomic<int>  a{0};
-        std::atomic<bool> ok{false};
+static int run_example() {
+    std::osyncstream(std::cout) << "=== Example 25: Retry with Exponential Backoff ===\n\n";
+    tfl::Executor executor(4);
+    std::osyncstream(std::cout) << "--- Service recovers on the fourth attempt ---\n";
+    if (!run_retry(executor, Service::recovers)) return 1;
+    std::osyncstream(std::cout) << "\n--- Service stays unavailable for all three attempts ---\n";
+    return run_retry(executor, Service::unavailable) ? 0 : 1;
+}
 
-        auto e  = flow2.emplace([&a] { a.store(0); }).name("entry");
-        auto c  = flow2.emplace([&a, &ok] {
-            a.fetch_add(1);
-            ok.store(false);   // 永远失败
-            std::osyncstream(std::cout) << "[call]  Attempt " << a.load() << "... FAILED\n";
-        }).name("call");
-        auto ck = flow2.emplace([&a, &ok](tfl::Branch& br) {
-            if (ok.load())               br.select(0);
-            else if (a.load() >= 3)      br.select(2);   // 这次只重试 3 次
-            else                         br.select(1);
-        }).name("check");
-        auto bo = flow2.emplace([&a](tfl::Jump& jmp) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(50 << (a.load() - 1)));
-            jmp.select_if([](tfl::TaskView tv) { return tv.name() == "call"; });
-        }).name("backoff");
-        auto sx = flow2.emplace([] { std::osyncstream(std::cout) << "[success] Will not execute\n"; }).name("success");
-        auto fx = flow2.emplace([&a] {
-            std::osyncstream(std::cout) << "[fail]   Bottomed out (total " << a.load() << " attempts)\n";
-        }).name("fail");
-
-        e.precede(c);
-        c.precede(ck);
-        ck.precede(sx, bo, fx);
-        bo.precede(c);
-
-        executor.async(flow2).wait();
-    }
-
-    return 0;
+int main() {
+    return tfl_tools::run_program(run_example);
 }

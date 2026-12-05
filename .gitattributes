@@ -8,6 +8,7 @@
 *.cmd text eol=crlf
 
 # ── 二进制文件（禁止行尾/编码转换、不参与 diff）──────────────
+*.pdf binary
 *.png binary
 *.jpg binary
 *.jpeg binary

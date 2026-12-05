@@ -2,11 +2,12 @@
 /// @brief 演示 Jump（单目标无条件跳转/重试）与 MultiJump（多目标强制调度）。
 ///   覆盖 select、operator()、select_if、select_all、unselect 及复合场景。
 
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <iostream>
 #include <syncstream>
 
-int main() {
+static int run_example() {
     std::osyncstream(std::cout) << "=== Example 06: Jump & MultiJump ===\n\n";
 
     tfl::Executor executor(4);
@@ -46,7 +47,7 @@ int main() {
         process.precede(check);
         check.precede(process, success);
 
-        executor.async(flow).wait();
+        executor.async(flow).get();
     }
 
     // ================================================================
@@ -84,7 +85,7 @@ int main() {
         work.precede(gate);
         gate.precede(work, done);
 
-        executor.async(flow).wait();
+        executor.async(flow).get();
     }
 
     // ================================================================
@@ -126,7 +127,7 @@ int main() {
         step.precede(decide);
         decide.precede(step, finish);
 
-        executor.async(flow).wait();
+        executor.async(flow).get();
     }
 
     // ================================================================
@@ -194,7 +195,7 @@ int main() {
         v2.precede(end);
         v3.precede(end);
 
-        executor.async(flow).wait();
+        executor.async(flow).get();
     }
 
     // ================================================================
@@ -224,7 +225,7 @@ int main() {
             w1.precede(end);
             w2.precede(end);
 
-            executor.async(flow).wait();
+            executor.async(flow).get();
         }
 
         // select_if 谓词筛选
@@ -254,7 +255,7 @@ int main() {
             x1.precede(end);
             x2.precede(end);
 
-            executor.async(flow).wait();
+            executor.async(flow).get();
         }
     }
 
@@ -285,8 +286,12 @@ int main() {
         y1.precede(end);
         y2.precede(end);
 
-        executor.async(flow).wait();
+        executor.async(flow).get();
     }
 
     return 0;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

@@ -1,27 +1,25 @@
 ﻿/// @file 13_parallel_reduce.cpp
 /// @brief 并行 Map-Reduce：将大数据集分片并行处理，结果汇总到 atomic 累加器。
 ///
-/// 构建: g++ -std=c++23 -O2 -pthread 13_parallel_reduce.cpp -o 13_parallel_reduce
+/// 构建: g++ -std=c++20 -O2 -pthread 13_parallel_reduce.cpp -o 13_parallel_reduce -latomic
 
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <iostream>
 #include <vector>
 #include <atomic>
-#include <random>
 #include <numeric>
 #include <cstdint>
 #include <syncstream>
 
-int main() {
+static int run_example() {
     std::osyncstream(std::cout) << "=== Example 13: Parallel Map-Reduce ===\n\n";
 
     // 生成测试数据
     constexpr std::size_t N = 10'000'000;
     std::vector<std::int64_t> data(N);
-    {
-        std::mt19937_64 rng{42};
-        std::uniform_int_distribution<std::int64_t> dist(1, 100);
-        for (auto& v : data) v = dist(rng);
+    for (std::size_t i = 0; i < N; ++i) {
+        data[i] = static_cast<std::int64_t>(1 + i % 100);
     }
 
     // 串行求和（用于验证正确性）
@@ -67,7 +65,11 @@ int main() {
     // 所有 chunk → reduce（fan-in：reduce 等待全部 chunk 完成）
     for (auto& chunk : chunks) chunk.precede(reduce);
 
-    executor.async(flow).wait();
+    executor.async(flow).get();
 
     return total_sum.load() == expected ? 0 : 1;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

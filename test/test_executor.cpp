@@ -151,9 +151,8 @@ TEST_CASE("Executor: async(flow, predicate) predicate loop", "[executor][async][
 
     flow.emplace([&] { count.fetch_add(1); });
 
-    int runs = 0;
-    env.executor.async(flow, [&runs]() mutable noexcept {
-        return runs++ >= 4;  // 执行 4 轮后停止
+    env.executor.async(flow, [](std::uint64_t iteration) noexcept {
+        return iteration >= 4;  // 执行 4 轮后停止
     }).wait();
 
     REQUIRE(count.load() == 4);

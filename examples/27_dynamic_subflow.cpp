@@ -1,11 +1,12 @@
 ﻿/// @file 27_dynamic_subflow.cpp
 /// @brief 演示真正的动态 SubFlow：执行期间构图、显式 run、cowait 与父图复用。
 
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <atomic>
 #include <iostream>
 #include <syncstream>
-int main() {
+static int run_example() {
     std::osyncstream(std::cout) << "=== Example 27: Dynamic SubFlow ===\n";
     tfl::Executor executor(2);
     tfl::Flow flow;
@@ -20,4 +21,8 @@ int main() {
     flow.emplace([&] { std::osyncstream(std::cout) << "Total: " << total.load() << "\n"; }).succeed(dynamic);
     executor.async(flow, 3ULL).get();  // 每轮自动清空并重建动态子图
     return total.load() == 126 ? 0 : 1;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

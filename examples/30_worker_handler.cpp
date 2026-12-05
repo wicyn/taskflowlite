@@ -1,6 +1,7 @@
 ﻿/// @file 30_worker_handler.cpp
 /// @brief 演示 WorkerHandler 线程生命周期回调与 Runtime 上下文查询。
 
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <atomic>
 #include <iostream>
@@ -14,7 +15,7 @@ public:
     }
 };
 
-int main() {
+static int run_example() {
     std::osyncstream(std::cout) << "=== Example 30: Worker Lifecycle ===\n";
     LifecycleHandler handler;  // handler 必须在 Executor 析构完成后才能销毁
     {
@@ -24,4 +25,8 @@ int main() {
     }
     std::osyncstream(std::cout) << "Started: " << handler.starts << ", stopped: " << handler.stops << "\n";
     return handler.starts == 2 && handler.stops == 2 ? 0 : 1;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

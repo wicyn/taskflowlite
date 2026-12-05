@@ -97,27 +97,27 @@ TEST_CASE("Pattern: Binary tree reduce", "[pattern][tree-reduce]") {
     TestEnv env;
     tfl::Flow flow;
 
-    constexpr int N = 16;  // 必须为 2 的幂
+    constexpr std::size_t N = 16;  // 必须为 2 的幂
     std::array<std::atomic<long>, 2 * N> partial;
     for (auto& p : partial) p.store(0);
 
     // 叶子节点：写入 partial[N..2N-1]
     std::vector<tfl::Task> level;
     level.reserve(N);
-    for (int i = 0; i < N; ++i) {
+    for (std::size_t i = 0; i < N; ++i) {
         auto t = flow.emplace([i, &partial] {
-            partial[N + i].store(i + 1);
+            partial[N + i].store(static_cast<long>(i + 1));
         });
         level.push_back(t);
     }
 
     // 内部节点：partial[k] = partial[2k] + partial[2k+1]
-    int idx_base = N / 2;
+    std::size_t idx_base = N / 2;
     while (level.size() > 1) {
         std::vector<tfl::Task> next_level;
         next_level.reserve(level.size() / 2);
         for (size_t i = 0; i < level.size(); i += 2) {
-            int my_idx = idx_base + static_cast<int>(i / 2);
+            const std::size_t my_idx = idx_base + i / 2;
             auto t = flow.emplace([my_idx, &partial] {
                 partial[my_idx].store(
                     partial[2 * my_idx].load() +
@@ -211,15 +211,15 @@ TEST_CASE("Pattern: 2D Stencil Wavefront", "[pattern][wavefront-2d]") {
     TestEnv env;
     tfl::Flow flow;
 
-    constexpr int H = 8, W = 8;
+    constexpr std::size_t H = 8, W = 8;
     std::array<std::atomic<int>, H * W> grid;
     for (auto& c : grid) c.store(0);
 
-    auto idx = [W](int i, int j) { return i * W + j; };
+    auto idx = [](std::size_t i, std::size_t j) { return i * W + j; };
 
     std::vector<std::vector<tfl::Task>> tasks(H, std::vector<tfl::Task>(W));
-    for (int i = 0; i < H; ++i) {
-        for (int j = 0; j < W; ++j) {
+    for (std::size_t i = 0; i < H; ++i) {
+        for (std::size_t j = 0; j < W; ++j) {
             tasks[i][j] = flow.emplace([&, i, j] {
                 int top = (i > 0) ? grid[idx(i - 1, j)].load() : 0;
                 int left = (j > 0) ? grid[idx(i, j - 1)].load() : 0;
@@ -227,8 +227,8 @@ TEST_CASE("Pattern: 2D Stencil Wavefront", "[pattern][wavefront-2d]") {
             });
         }
     }
-    for (int i = 0; i < H; ++i) {
-        for (int j = 0; j < W; ++j) {
+    for (std::size_t i = 0; i < H; ++i) {
+        for (std::size_t j = 0; j < W; ++j) {
             if (i > 0) tasks[i - 1][j].precede(tasks[i][j]);
             if (j > 0) tasks[i][j - 1].precede(tasks[i][j]);
         }
@@ -258,7 +258,7 @@ TEST_CASE("Pattern: Divide-and-conquer fork-join", "[pattern][divide-conquer]") 
     tfl::Flow inner;
     for (int i = 0; i < N; ++i) {
         inner.emplace([i, &data, &total] {
-            total.fetch_add(data[i] * data[i]);
+            total.fetch_add(static_cast<long>(data[i]) * data[i]);
         });
     }
 

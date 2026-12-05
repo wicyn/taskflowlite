@@ -2,12 +2,13 @@
 /// @brief 演示 Branch（单目标条件路由）与 MultiBranch（多目标广播路由）。
 ///   覆盖 select(index)、operator()、select_if、select_all、unselect 等 API。
 
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <iostream>
 #include <random>
 #include <syncstream>
 
-int main() {
+static int run_example() {
     std::osyncstream(std::cout) << "=== Example 05: Branch & MultiBranch ===\n\n";
 
     tfl::Executor executor(4);
@@ -45,7 +46,7 @@ int main() {
             path2.precede(end);
 
             std::osyncstream(std::cout) << "\n  Run #" << i + 1 << ":\n";
-            executor.async(flow).wait();
+            executor.async(flow).get();
         }
     }
 
@@ -75,7 +76,7 @@ int main() {
         path1.precede(end);
         path2.precede(end);
 
-        executor.async(flow).wait();
+        executor.async(flow).get();
     }
 
     // ================================================================
@@ -110,7 +111,7 @@ int main() {
         path1.precede(end);
         path2.precede(end);
 
-        executor.async(flow).wait();
+        executor.async(flow).get();
     }
 
     // ================================================================
@@ -176,7 +177,7 @@ int main() {
         c2.precede(end);
         c3.precede(end);
 
-        executor.async(flow).wait();
+        executor.async(flow).get();
     }
 
     // ================================================================
@@ -206,7 +207,7 @@ int main() {
             d1.precede(end);
             d2.precede(end);
 
-            executor.async(flow).wait();
+            executor.async(flow).get();
         }
 
         // select_if 谓词筛选
@@ -236,9 +237,13 @@ int main() {
             e1.precede(end);
             e2.precede(end);
 
-            executor.async(flow).wait();
+            executor.async(flow).get();
         }
     }
 
     return 0;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

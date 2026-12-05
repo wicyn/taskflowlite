@@ -32,46 +32,54 @@ struct CountingObserver : tfl::TaskObserver {
 }  // namespace
 
 namespace {
-struct ThrowingObserver : tfl::TaskObserver {
-    bool before_failure, after_failure;
-    ThrowingObserver(bool before, bool after) : before_failure(before), after_failure(after) {}
-    void on_before(tfl::WorkerView) override {
-        if (before_failure) throw std::runtime_error("observer before");
+struct DiagnosticObserver final : tfl::TaskObserver {
+    bool fail_before;
+    std::exception_ptr error;
+    explicit DiagnosticObserver(bool before) : fail_before(before) {}
+
+    void record(bool before) noexcept {
+        if (before == fail_before) {
+            try { throw std::runtime_error(before ? "observer before" : "observer after"); }
+            catch (...) { error = std::current_exception(); }
+        }
     }
-    void on_after(tfl::WorkerView) override {
-        if (after_failure) throw std::runtime_error("observer after");
-    }
+    void on_before(tfl::WorkerView) noexcept override { record(true); }
+    void on_after(tfl::WorkerView) noexcept override { record(false); }
 };
 }
 
-TEST_CASE("Observer: callback exceptions preserve notifications and reach the result", "[observer][exception]") {
+TEST_CASE("Observer: diagnostic errors stay local and callable errors reach the result", "[observer][exception]") {
     TestEnv env(2);
-    const bool before_failure = GENERATE(false, true);
+    const bool before = GENERATE(false, true);
     const bool deferred = GENERATE(false, true);
+    const bool fail_task = GENERATE(false, true);
     int calls = 0;
-    auto verify = [&](auto& task, auto&& run) {
-        auto throwing = task.template register_observer<ThrowingObserver>(before_failure, !before_failure);
+    auto body = [&] {
+        ++calls;
+        if (fail_task) throw std::runtime_error("task error");
+    };
+    auto verify = [&](auto& task, auto run) {
+        auto diagnostic = task.template register_observer<DiagnosticObserver>(before);
         auto counting = task.template register_observer<CountingObserver>();
-        bool caught = false;
-        try { run(); }
-        catch (const std::runtime_error& error) {
-            caught = std::string(error.what()) == (before_failure ? "observer before" : "observer after");
-        }
-        REQUIRE(caught);
+        if (fail_task) { REQUIRE_THROWS_WITH(run(), "task error"); }
+        else { REQUIRE_NOTHROW(run()); }
+        REQUIRE(diagnostic->error);
+        REQUIRE_THROWS_WITH(std::rethrow_exception(diagnostic->error),
+                            before ? "observer before" : "observer after");
         REQUIRE(calls == 1);
         REQUIRE(counting->before == 1);
         REQUIRE(counting->after == 1);
     };
     if (deferred) {
-        auto task = env.executor.defer_async([&] { ++calls; });
+        auto task = env.executor.defer_async(body);
         verify(task, [&] { task.start().get(); });
     } else {
         tfl::Flow flow;
-        auto task = flow.emplace([&] { ++calls; });
+        auto task = flow.emplace(body);
         int successors = 0;
         task.precede(flow.emplace([&] { ++successors; }));
         verify(task, [&] { env.executor.corun(flow); });
-        REQUIRE(successors == 0);
+        REQUIRE(successors == (fail_task ? 0 : 1));
     }
     REQUIRE(env.executor.async([] { return 42; }).get() == 42);
 }

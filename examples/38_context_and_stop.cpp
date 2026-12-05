@@ -1,8 +1,9 @@
 /// @brief 查询执行上下文，并在动态任务中协作响应停止请求。
+#include "../tools/run_program.hpp"
 #include <taskflowlite/taskflowlite.hpp>
 #include <iostream>
 
-int main() {
+static int run_example() {
     tfl::Executor executor(1);
     bool child_observed_stop = false;
     tfl::AsyncTask<void> parent;
@@ -20,4 +21,8 @@ int main() {
     parent.start().get();
     std::cout << "Child observed stop: " << std::boolalpha << child_observed_stop << '\n';
     return child_observed_stop ? 0 : 1;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

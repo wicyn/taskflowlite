@@ -98,10 +98,10 @@ TEST_CASE("AsyncTaskObject: all Module overloads and completion callbacks", "[as
     SECTION("count callback") { verify(env.executor.defer_async_object<Module>(3, callback), 3, 1, 1); }
     SECTION("zero count still calls completion") { verify(env.executor.defer_async_object<Module>(0, callback), 0, 1, 1); }
     SECTION("predicate") {
-        verify(env.executor.defer_async_object<Module>([n = 0]() mutable { return n++ == 2; }), 2, 1, 0);
+        verify(env.executor.defer_async_object<Module>([](std::uint64_t iteration) { return iteration == 2; }), 2, 1, 0);
     }
     SECTION("predicate callback") {
-        verify(env.executor.defer_async_object<Module>([n = 0]() mutable { return n++ == 2; }, callback), 2, 1, 1);
+        verify(env.executor.defer_async_object<Module>([](std::uint64_t iteration) { return iteration == 2; }, callback), 2, 1, 1);
     }
     SECTION("tuple") {
         verify(env.executor.defer_async_object<Module>(std::make_tuple(std::make_unique<int>(4))), 1, 4, 0);
@@ -117,11 +117,11 @@ TEST_CASE("AsyncTaskObject: all Module overloads and completion callbacks", "[as
     }
     SECTION("tuple predicate") {
         verify(env.executor.defer_async_object<Module>(std::make_tuple(std::make_unique<int>(4)),
-            [n = 0]() mutable { return n++ == 2; }), 2, 4, 0);
+            [](std::uint64_t iteration) { return iteration == 2; }), 2, 4, 0);
     }
     SECTION("tuple predicate callback") {
         verify(env.executor.defer_async_object<Module>(std::make_tuple(std::make_unique<int>(4)),
-            [n = 0]() mutable { return n++ == 2; }, callback), 2, 4, 1);
+            [](std::uint64_t iteration) { return iteration == 2; }, callback), 2, 4, 1);
     }
     SECTION("empty lvalue tuple") {
         std::tuple<> args;

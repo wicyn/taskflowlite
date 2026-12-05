@@ -4,11 +4,12 @@
 ///   覆盖 Basic / Branch / MultiBranch / Jump / MultiJump / Subflow / Runtime / Coroutine 全部节点类型，
 ///   以及 8 种信号量的 acquire/release 绑定，最终通过 flow.dump(ostream) 输出 D2 脚本。
 
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <iostream>
 #include <cstdint>
 
-int main() {
+static int run_example() {
 
     tfl::Flow flow;
 
@@ -351,4 +352,8 @@ int main() {
     flow.dump(std::cout);
 
     return 0;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

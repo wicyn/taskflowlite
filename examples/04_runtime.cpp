@@ -2,6 +2,7 @@
 /// @brief 演示 Runtime 在执行期动态派生任务——async 创建子任务 + cowait_until 协作式等待。
 ///   展示 std::future 返回值收集与父任务上下文捕获。
 
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <functional>
 #include <iostream>
@@ -9,7 +10,7 @@
 #include <string>
 #include <syncstream>
 
-int main() {
+static int run_example() {
     std::osyncstream(std::cout) << "=== Example 04: Runtime (Dynamic Dispatch) ===\n";
 
     tfl::Executor executor(4);
@@ -42,6 +43,10 @@ int main() {
         std::osyncstream(std::cout) << "[Runtime] Results collected: " << fut1.get() << ", " << fut2.get() << "\n";
     });
 
-    executor.async(flow).wait();
+    executor.async(flow).get();
     return 0;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

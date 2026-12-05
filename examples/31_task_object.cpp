@@ -1,5 +1,6 @@
 /// @file 31_task_object.cpp
 /// @brief 原地构造不可移动业务对象，访问状态，并组合 Runtime / SubFlow / Module。
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <iostream>
 #include <memory>
@@ -45,7 +46,7 @@ struct Batch {
 };
 }  // namespace
 
-int main() {
+static int run_example() {
     tfl::Executor executor(2);
     tfl::Flow flow;
 
@@ -72,4 +73,8 @@ int main() {
     flow.erase(counter, runtime, dynamic, batch, done);
     // TaskObject 为弱句柄：erase 后不得再使用 counter/shared 等句柄访问节点。
     return ok && flow.empty() ? 0 : 1;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

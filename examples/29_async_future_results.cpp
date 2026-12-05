@@ -1,11 +1,12 @@
 ﻿/// @file 29_async_future_results.cpp
 /// @brief 演示 AsyncFuture：共享结果、重复 get、引用结果和 Future 前驱。
 
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <iostream>
 #include <memory>
 #include <syncstream>
-int main() {
+static int run_example() {
     std::osyncstream(std::cout) << "=== Example 29: AsyncFuture Results ===\n";
     tfl::Executor executor(2);
     auto owned = executor.async([] { return std::make_unique<int>(42); });
@@ -22,4 +23,8 @@ int main() {
     reference.get() = 9;
     std::osyncstream(std::cout) << "Reference result updates external value: " << external << "\n";
     return next.get() == 43 && external == 9 ? 0 : 1;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

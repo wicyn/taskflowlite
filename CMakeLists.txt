@@ -16,10 +16,14 @@ endif()
 # Why: 子目录里 set_target_properties(... FOLDER ...) 才会生效；
 #      VS 自带的 ALL_BUILD / ZERO_CHECK / INSTALL 也会自动归入 CMakePredefinedTargets，
 #      顶层不再被一堆杂目标刷屏。设在根目录是最规范的位置。
-set_property(GLOBAL PROPERTY USE_FOLDERS ON)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    set_property(GLOBAL PROPERTY USE_FOLDERS ON)
+endif()
 
 # C++20 硬性要求
-set(CMAKE_CXX_STANDARD 20)
+if(NOT DEFINED CMAKE_CXX_STANDARD OR CMAKE_CXX_STANDARD STREQUAL "98" OR CMAKE_CXX_STANDARD LESS 20)
+    set(CMAKE_CXX_STANDARD 20)
+endif()
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -57,10 +61,9 @@ include(cmake/TflDependencies.cmake)
 # ==============================================================================
 # Build options & dependencies
 # ==============================================================================
-if(CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME)
-    set(TFL_IS_TOP_LEVEL ON)
-else()
-    set(TFL_IS_TOP_LEVEL OFF)
+set(TFL_IS_TOP_LEVEL ${PROJECT_IS_TOP_LEVEL})
+if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+    message(FATAL_ERROR "TaskflowLite requires a 64-bit target")
 endif()
 
 # ------------------------------------------------------------------------------
@@ -106,11 +109,10 @@ add_library(TaskflowLite::taskflowlite ALIAS taskflowlite)
 target_compile_features(taskflowlite INTERFACE cxx_std_20)
 target_link_libraries(taskflowlite INTERFACE Threads::Threads)
 
-# GCC/Clang 上需显式链接 libatomic 以支持 128-bit DWCAS (FreeStack128)
-# 注意: macOS/AppleClang 无独立 libatomic，原子操作由编译器运行时提供，
-#       若链接 -latomic 会报 "ld: library 'atomic' not found"，故排除 APPLE。
-if(NOT MSVC AND NOT APPLE)
-    target_link_libraries(taskflowlite INTERFACE atomic)
+include(cmake/TflAtomic.cmake)
+tfl_find_atomic_library(TFL_ATOMIC_LIBRARY)
+if(TFL_ATOMIC_LIBRARY)
+    target_link_libraries(taskflowlite INTERFACE "$<BUILD_INTERFACE:${TFL_ATOMIC_LIBRARY}>")
 endif()
 
 # 跨平台护航：解决 MSVC 下的 UTF-8 和标准兼容性问题
@@ -158,6 +160,8 @@ install(DIRECTORY taskflowlite
     FILES_MATCHING PATTERN "*.hpp"
 )
 
+install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/TaskflowLite")
+
 install(TARGETS taskflowlite
     EXPORT TaskflowLiteTargets
 )
@@ -180,10 +184,10 @@ write_basic_package_version_file(
     "${CMAKE_CURRENT_BINARY_DIR}/TaskflowLiteConfigVersion.cmake"
     VERSION ${PROJECT_VERSION}
     COMPATIBILITY SameMajorVersion
-    ARCH_INDEPENDENT
 )
 
 install(FILES
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/TflAtomic.cmake"
     "${CMAKE_CURRENT_BINARY_DIR}/TaskflowLiteConfig.cmake"
     "${CMAKE_CURRENT_BINARY_DIR}/TaskflowLiteConfigVersion.cmake"
     DESTINATION "${TFL_INSTALL_CMAKEDIR}"

@@ -143,7 +143,7 @@ TEST_CASE("TaskObject: Module construction and repetition overloads", "[task_obj
     }
 
     SECTION("default predicate") {
-        verify(flow.emplace_object<Module>([n = 0]() mutable { return n++ == 2; }), 2, 1);
+        verify(flow.emplace_object<Module>([](std::uint64_t iteration) { return iteration == 2; }), 2, 1);
     }
 
     SECTION("tuple forwards move-only argument") {
@@ -157,7 +157,7 @@ TEST_CASE("TaskObject: Module construction and repetition overloads", "[task_obj
     }
 
     SECTION("tuple predicate") {
-        verify(flow.emplace_object<Module>(std::make_tuple(std::make_unique<int>(4)), [n = 0]() mutable { return n++ == 2; }), 2, 4);
+        verify(flow.emplace_object<Module>(std::make_tuple(std::make_unique<int>(4)), [](std::uint64_t iteration) { return iteration == 2; }), 2, 4);
     }
 
     SECTION("lvalue tuple preserves reference") {

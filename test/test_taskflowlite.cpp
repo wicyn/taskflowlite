@@ -222,10 +222,9 @@ TEST_CASE("Subflow: Predicate Condition Loop", "[subflow]") {
 
     sub_flow.emplace([&] { runs.fetch_add(1); });
 
-    int loops = 0;
-    // 使用谓词循环：执行 4 次
-    main_flow.emplace(std::move(sub_flow), [&loops]() mutable noexcept {
-        return (++loops) > 4;
+    // 谓词在每轮之前检查从零开始的索引。
+    main_flow.emplace(std::move(sub_flow), [](std::uint64_t iteration) noexcept {
+        return iteration == 4;
     });
     tfl::Executor executor(2);
     executor.async(main_flow).wait();

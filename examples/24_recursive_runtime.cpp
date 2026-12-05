@@ -1,4 +1,4 @@
-﻿/// @file 18_recursive_runtime.cpp
+﻿/// @file 24_recursive_runtime.cpp
 /// @brief 演示嵌套 Runtime 递归任务 —— 经典并行 fibonacci。
 ///
 /// 这是 Runtime 最有威力也最危险的用法：
@@ -22,6 +22,7 @@
 ///       实际中适合粒度更大的递归算法（并行 quicksort、树搜索、
 ///       N-body 模拟的 octree build 等）。
 
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <iostream>
 #include <atomic>
@@ -46,9 +47,8 @@ static std::int64_t fib_parallel(int n, tfl::Runtime& rt) {
     auto fa = rt.async([n](tfl::Runtime& sub) { return fib_parallel(n - 1, sub); });
     auto fb = rt.async([n](tfl::Runtime& sub) { return fib_parallel(n - 2, sub); });
 
-    // 协作式等齐 —— 期间本 worker 会窃取其他任务执行，绝不会死锁
+    // 协作式等齐 —— 期间本 worker 会窃取其他任务执行，可继续推进子任务
     rt.cowait_until([&]() noexcept {
-        using namespace std::chrono_literals;
         return fa.done()
             && fb.done();
     });
@@ -56,12 +56,13 @@ static std::int64_t fib_parallel(int n, tfl::Runtime& rt) {
     return fa.get() + fb.get();
 }
 
-int main() {
-    std::osyncstream(std::cout) << "=== Example 18: Recursive Runtime (Parallel Fibonacci) ===\n\n";
+static int run_example() {
+    std::osyncstream(std::cout) << "=== Example 24: Recursive Runtime (Parallel Fibonacci) ===\n\n";
 
-    tfl::Executor executor(std::thread::hardware_concurrency());
+    tfl::Executor executor;
 
     constexpr int N = 35;
+    const auto baseline = fib_serial(N);
 
     // ─────────────────────────────────────────────────────────
     // 方式 A：通过 Executor::async 直接拿到 future
@@ -75,6 +76,7 @@ int main() {
             return fib_parallel(N, rt);
         });
         const auto result = fut.get();
+        if (result != baseline) return 1;
         const auto t1 = Clock::now();
 
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -102,7 +104,8 @@ int main() {
 
         root.precede(report);
 
-        executor.async(flow).wait();
+        executor.async(flow).get();
+        if (answer != baseline) return 1;
     }
 
     // ─────────────────────────────────────────────────────────
@@ -127,14 +130,18 @@ int main() {
             // 不调用 cowait —— 框架会在 invoke 返回后自动等齐子任务
         });
 
-        executor.async(flow).wait();
+        executor.async(flow).get();
         std::osyncstream(std::cout) << "  [verify] All silent_async subtasks complete: "
                   << done.load() << "/8\n";
+        if (done != 8) return 1;
     }
 
     // 串行 baseline 用于结果验证
-    const auto baseline = fib_serial(N);
     std::osyncstream(std::cout) << "\n[Verify] fib_serial(" << N << ") = " << baseline << "\n";
 
     return 0;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

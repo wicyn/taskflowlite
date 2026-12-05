@@ -2,11 +2,12 @@
 /// @brief 演示子图（Subflow）嵌套——emplace(Flow, N) 将子图作为节点挂入父图并循环 N 次。
 ///   展示主图与子图通过 Lambda 引用捕获共享同一变量的经典模式。
 
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <iostream>
 #include <syncstream>
 
-int main() {
+static int run_example() {
     std::osyncstream(std::cout) << "=== Example 08: Subflow (Nested Flow) ===\n";
 
     tfl::Executor executor(4);
@@ -45,6 +46,10 @@ int main() {
     start.precede(subflow_task);
     subflow_task.precede(end);
 
-    executor.async(main_flow).wait();
+    executor.async(main_flow).get();
     return 0;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

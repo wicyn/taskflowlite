@@ -23,7 +23,7 @@ Coroutine nodes support `call`, `fork/join`, and external resumption through `Co
 
 ## Features
 
-- **Task graphs**: DAG construction, dependencies, placeholders, and task rebinding.
+- **Task graphs**: DAG construction, dependencies, placeholders, reusable modules, and stateful task objects.
 - **Asynchronous tasks**: immediate submission, deferred execution, dependencies, and shared results.
 - **Object tasks**: `TaskObject<T>` / `AsyncTaskObject<R, T>` construct business objects in place and expose their state through `object()`, including non-copyable, non-movable types.
 - **Coroutines**: `CoroTask<R>`, sequential child calls, fork/join, and external completion tokens.
@@ -37,6 +37,7 @@ Coroutine nodes support `call`, `fork/join`, and external resumption through `Co
 
 - A C++20 compiler and standard library with support for coroutines, `std::format`, and atomic waiting.
 - GCC 13 or newer with its matching libstdc++; Clang / MSVC require a standard library providing the same facilities.
+- Use a 64-bit target. The full suite passed with GCC 13 on Linux and MSVC 19.44 on Windows. Ubuntu Clang 18.1.3 crashes on the coroutine header, and 20.1.2 crashes when instantiating certain module object overloads. See the [Core compatibility notes](documentation/core-review.md).
 - CMake 3.21 or newer when using CMake.
 
 The core library has no third-party runtime dependencies. Tests use Catch2, comparisons use Taskflow, and API documentation requires Doxygen; these dependencies are used only when their build options are enabled. D2 is only needed to render exported graph text as an image.
@@ -141,7 +142,7 @@ Installing only the headers and CMake package does not require compiling the lib
 
 ### Using the Headers Directly
 
-Copy the repository's `taskflowlite/` directory into your project's include directory and include `<taskflowlite/taskflowlite.hpp>`. Enable C++20 and configure threading and platform link dependencies yourself; CMake integration handles these settings automatically.
+Copy the repository's `taskflowlite/` directory into your project's include directory and include `<taskflowlite/taskflowlite.hpp>`. Use a 64-bit target with C++20 and configure threading and platform link dependencies yourself; CMake integration handles these settings automatically.
 
 ## Core Concepts
 
@@ -228,6 +229,7 @@ int result = answer.get();  // 42
 | `co_await coro.call(callable)` | A sequential child coroutine has returned its result or exception; parent and child share the current task context |
 | `co_await coro.fork(callable, deps...)` | A child has been submitted and an `AsyncFuture<R>` is available; completion is not yet guaranteed |
 | `co_await coro.silent_fork(callable)` | A child has been submitted without returning a Future |
+| `co_await coro.run(left, right)` | Wait for these disjoint graphs and propagate their scoped exception. The operation borrows lvalues and owns rvalues |
 | `co_await coro.join()` | Spawned children have completed and any exception archived in the current scope is rethrown; child Future results and exceptions still require `get()` |
 | `co_await operation` | An external operation following the `CoroOperation` protocol completes; its completion source requests resumption through `CoroToken::resume()` |
 
@@ -235,7 +237,7 @@ int result = answer.get();  // 42
 
 Join before reading an unfinished child's result inside a coroutine. Calling a Future's `wait()/get()` directly blocks the current worker. Explicitly join children that borrow coroutine-local variables before those variables are destroyed. A coroutine may resume on a different worker; do not retain worker references or a TaskGroup bound to a worker across suspension points.
 
-With the current API, convert an `AsyncTask<R>` dependency to `AsyncFuture<R>` before passing it to `coro.fork()`. External registration, cancellation, and callback lifetimes must follow the resumption protocol; see the [coroutine guide](documentation/coroutines.md).
+Pass started `AsyncTask` and `AsyncFuture` handles directly as `fork` dependencies. For external registration, cancellation, and callback lifetimes, see the [coroutine guide](documentation/coroutines.md).
 
 Complete examples: [graph nodes and call](examples/40_coroutine.cpp) · [fork dependencies and join](examples/41_coroutine_fork.cpp) · [external resumption and cancellation](examples/42_coroutine_external.cpp).
 
@@ -247,14 +249,14 @@ tfl::Flow flow;
 (void)flow.emplace([&count] { ++count; });
 
 executor.async(flow, 5ULL).get();  // count == 5
-executor.async(flow, [&count]() noexcept {
-    return count >= 10;
+executor.async(flow, [](std::uint64_t iteration) noexcept {
+    return iteration == 5;
 }).get();                        // count == 10
 ```
 
-The count specifies the number of iterations. A stop predicate is checked before each iteration; returning `true` ends execution.
+The index starts at zero on each submission. The stop predicate runs before each iteration and returns `true` to finish. A nullary `void()` callback reports graph completion.
 
-Use `executor.corun(flow)` when you only need synchronous execution and completion. On a worker, it cooperatively advances tasks. See the [corun example](examples/36_corun.cpp).
+Use `executor.corun(flow)` or `executor.corun(left, right)` for synchronous completion. All graphs in an active batch, including their modules, must be disjoint. On a worker, it cooperatively advances tasks. See the [corun example](examples/36_corun.cpp).
 
 ### Runtime Task Groups
 
@@ -403,9 +405,9 @@ External operations query `CoroToken::stop_requested()`. A stop request neither 
 | Dependency lifetimes | Dynamic completion dependencies do not retain predecessor objects or results. Capture a Future / AsyncTask handle by value when a successor needs to access them. |
 | Waiting on workers | Use cooperative waiting through `Runtime`, `SubFlow`, `TaskGroup`, or `co_await coro.join()`. Blocking on unfinished work can exhaust the worker pool, especially with one worker. |
 | Cooperative cancellation | `request_stop()` requests cancellation; long tasks check `Context::stop_requested()`. It neither interrupts a thread forcibly nor rolls back completed side effects. |
-| Child cancellation | `Runtime` / `TaskGroup` submissions through `async()` and `silent_async()`, and Coro submissions through `fork()` and `silent_fork()`, inherit parent stop requests. Use `Executor` for an independent stop scope. |
+| Child cancellation | Runtime / TaskGroup `async`, `silent_async` and `corun` and Coro `fork`, `silent_fork` and `run` inherit stop requests by default. Pass `<false>` for an independent stop scope. The parent still tracks completion. |
 | External resumption | `CoroToken` does not own the coroutine. Synchronize callback completion/unregistration; successful `resume()` only means that the resumption request was accepted. |
-| Task rebinding | Replacing a callable destroys the old object first. If construction fails, bind a valid callable before executing or dumping the node. |
+| Objects and observers | The node owns its callable for its lifetime. Use `TaskObject::object()` to edit state between runs. Both observer hooks are `noexcept` and must synchronize shared state. |
 
 See the [asynchronous dependency notes](documentation/async-task-dependency-design.md) for dependency rules, result lifetimes, and submission rollback.
 

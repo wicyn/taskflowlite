@@ -1,5 +1,6 @@
 /// @file 32_async_task_object.cpp
 /// @brief 异步业务对象：延迟启动、共享/移动句柄、结果、依赖与 Module 重载。
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <iostream>
 #include <memory>
@@ -50,7 +51,7 @@ struct Batch {
 };
 }  // namespace
 
-int main() {
+static int run_example() {
     tfl::Executor executor(2);
     auto task = executor.defer_async_object<Multiply>(14);
     task.name("multiply");  // 先保存 AsyncTaskObject，再配置/启动。
@@ -72,7 +73,7 @@ int main() {
 
     auto once = executor.defer_async_object<Batch>();
     auto counted = executor.defer_async_object<Batch>(3);
-    auto until = executor.defer_async_object<Batch>([n = 0]() mutable { return n++ == 2; });
+    auto until = executor.defer_async_object<Batch>([](std::uint64_t iteration) { return iteration == 2; });
     int callbacks = 0;
     auto tuple_batch = executor.defer_async_object<Batch>(
         std::make_tuple(std::make_unique<int>(5)), 2, [&] { ++callbacks; });
@@ -90,4 +91,8 @@ int main() {
         && until.object().total == 2 && tuple_batch.object().total == 10 && callbacks == 1;
     // object() 不同步执行；这里所有访问均发生在 get() 完成后。
     return ok ? 0 : 1;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

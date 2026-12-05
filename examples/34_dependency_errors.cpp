@@ -1,11 +1,12 @@
 /// @file 34_dependency_errors.cpp
 /// @brief Invalid-dependency retry, cleanup after failure and explicit error propagation.
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <atomic>
 #include <iostream>
 #include <stdexcept>
 
-int main() {
+static int run_example() {
     tfl::Executor executor(2);
     auto source = executor.defer_async([]() -> int { throw std::runtime_error("source failed"); });
     std::atomic<bool> cleaned{false};
@@ -29,4 +30,8 @@ int main() {
     }
     executor.wait_for_all();
     return cleaned && caught && executor.num_topologies() == 0 ? 0 : 1;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

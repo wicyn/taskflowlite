@@ -1,6 +1,6 @@
 # Benchmark
 
-`bench_taskflowlite` 与 `bench_taskflow` 使用相同场景、重复次数和共享计数校验，适合在同一机器和构建配置下比较。`bench_core` 单独覆盖同步 corun、三种执行上下文，以及 Runtime / TaskGroup 的重复和已完成依赖，另含 Coroutine 的 call / fork / join 场景。
+`bench_taskflowlite` 与 `bench_taskflow` 使用相同场景、重复次数和共享计数校验，适合在同一机器和构建配置下比较。`bench_core` 单独覆盖同步 corun、三种执行上下文，以及 Runtime / TaskGroup 的重复和已完成依赖，另含 Coroutine 的 call / fork / join 与 run 多图场景。
 
 ```sh
 cmake --preset benchmarks
@@ -16,10 +16,15 @@ ctest --preset benchmarks
 bench_taskflowlite --smoke
 bench_taskflow --smoke
 bench_core --smoke
+bench_memory_pool --smoke
 ```
 
-`--smoke` 保留场景结构，将重复次数限制为最多 3 次；启用测试后，CTest 注册三个 smoke。校验失败或任务异常会导致非零退出码。smoke 仅验证正确性，不用来得出性能结论。
+`bench_memory_pool` 以每批 64 块混合申请 16、48、256、1024 字节。它覆盖单线程和 8 线程本地归还、8 线程环形交接，以及 16 线程下的 8 桶与 16 桶对照。环形交接每批包含两次屏障同步。集中归还场景由 1 个线程持续分配、8 个线程归还上批内存，每交接 4096 块同步一次。
 
-默认完整运行包括原子计数校验。两套对比基准均在计时前构图，TaskflowLite 的延迟任务也在计时前创建，计时覆盖启动和等待。`bench_core` 的动态场景包含子任务创建成本。
+启用全局内存池时，单桶争用对照把四种请求全部路由到 1024 字节这一档。16 个线程执行相同的本地申请和归还，分别测量共享 1 个桶和各用 1 个桶的耗时。
 
-使用 `--no-verify` 可去掉计数校验开销，输出会注明校验已关闭；进行对比时双方须使用相同参数。`--help` 显示帮助，非法参数返回非零退出码。`run_all_benchmarks` 构建并运行三个程序的完整工作量。
+`--smoke` 保留场景结构，将重复次数限制为最多 3 次。启用测试后，CTest 为每个基准程序注册 smoke 测试。校验失败或任务异常会导致非零退出码。
+
+默认完整运行包括原子计数校验。两套对比基准均在计时前构建执行器和静态图。计时从首次提交开始，到 Future 完成为止，包含提交和等待。校验在计时结束后检查执行次数。场景 12 双方均使用原生模块，场景 13 的相同内图工作量分别通过模块迭代和 Taskflow 子任务中的循环 corun 实现，应结合这个差异解读耗时。`bench_core` 的动态场景包含子任务创建成本。
+
+使用 `--no-verify` 可去掉计数校验开销，输出会注明校验已关闭；进行对比时双方须使用相同参数。`--help` 显示帮助，非法参数返回非零退出码。`run_all_benchmarks` 构建并运行全部基准程序的完整工作量。

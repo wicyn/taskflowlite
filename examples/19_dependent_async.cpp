@@ -13,6 +13,7 @@
 /// start() 和 async() 均接受混合前驱；前驱必须已启动，空依赖忽略。
 /// 重复依赖分别登记完成计数，不保留前驱强引用；读取结果时捕获 Future。
 
+#include "../tools/run_program.hpp"
 #include <algorithm>
 #include <cstdint>
 #include <iostream>
@@ -21,7 +22,7 @@
 #include <syncstream>
 #include "../taskflowlite/taskflowlite.hpp"
 
-int main() {
+static int run_example() {
     std::osyncstream(std::cout) << "=== Example 19: Dependent Async Tasks ===\n\n";
 
     tfl::Executor executor(4);
@@ -302,14 +303,14 @@ int main() {
 
         // 形式 6：按谓词循环；返回 true 停止，返回 false 执行下一轮。
         executor.async(
-                    flow, [remaining = 2]() mutable { return remaining-- == 0; }, pre, ready)
+                    flow, [](std::uint64_t iteration) { return iteration == 2; }, pre, ready)
             .get();
         executor.wait_for_all();
 
         // 形式 7：按谓词循环，全部完成后调用一次 callback。
         executor
             .async(
-                flow, [remaining = 2]() mutable { return remaining-- == 0; }, callback, pre, ready)
+                flow, [](std::uint64_t iteration) { return iteration == 2; }, callback, pre, ready)
             .get();
         executor.wait_for_all();
 
@@ -348,4 +349,8 @@ int main() {
     std::osyncstream(std::cout) << "\n=== Dependent Async " << (success ? "Complete" : "FAILED") << " ===\n";
 
     return success ? 0 : 1;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

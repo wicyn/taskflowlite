@@ -1,6 +1,7 @@
 /// @file async_task_allocation_failure.cpp
 /// @brief 独立进程故障注入：延迟任务构造失败的捕获清理与重新创建。
 
+#include "../tools/run_program.hpp"
 #include <array>
 #include <memory>
 #include <cstdlib>
@@ -60,22 +61,41 @@ void operator delete[](void* memory, std::size_t) noexcept {
 }
 #endif
 
-int main() {
+static int run_allocation_test() {
     tfl::Executor executor(2);
 #if defined(TFL_SKIP_ALLOCATION_FAILURE)
-    // MSVC ASan owns the process allocator; replacing global operator new would
-    // bypass its quarantine and can deadlock during CRT/ASan shutdown. The
-    // normal Release build below still exercises every injected failure point.
+    // Sanitizer builds use their own allocation tracking. The normal test below
+    // replaces global operator new and injects each construction failure.
     auto task = executor.defer_async([] { return 42; });
-    check(task.start().get() == 42, "ASan allocation probe failed");
+    check(task.start().get() == 42, "Sanitizer allocation probe failed");
     executor.wait_for_all();
-    std::cout << "ASan allocation probe skipped global failure injection.\n";
-    return 0;
+    std::cout << "Sanitizer allocation probe skipped global failure injection.\n";
 #else
     int failures = 0, successes = 0;
 
+    using Fixed = tfl::MemoryPool<tfl::PowerOfTwoSizeClass<32, 32>, 1>;
+    static_assert(tfl::DefaultMemoryPool::capacity(17) == 17);
+    static_assert(Fixed::capacity(1) == 1);
+    // Warm each route so a retained pool block would hide the next system failure.
+    auto check_system_route = [](auto allocate, auto release) {
+        release(allocate());
+        try {
+            FailAllocation fault(0);
+            release(allocate());
+        } catch (const std::bad_alloc&) {
+            return;
+        }
+        check(false, "Disabled global pool bypassed the system allocator");
+    };
+    check_system_route([] { return Fixed::allocate(); }, [](void* p) { Fixed::deallocate(p); });
+    check_system_route([] { return tfl::DefaultMemoryPool::allocate<17>(); },
+                       [](void* p) { tfl::DefaultMemoryPool::deallocate(p, 17); });
+    using Promise = tfl::CoroTask<void>::promise_type;
+    check_system_route([] { return Promise::operator new(128); },
+                       [](void* p) { Promise::operator delete(p, 128); });
+
     // 此处扫描构造失败；启动与依赖登记失败由 core_allocation_failure 覆盖。
-    // 关闭任务池，使每次构造都实际经过分配；大捕获覆盖堆上 callable 存储。
+    // 关闭全局内存池，使每次构造都实际经过分配；大捕获覆盖堆上 callable 存储。
     for (int fail_after = 0; fail_after < 8; ++fail_after) {
         auto token = std::make_shared<int>(42);
         try {
@@ -97,4 +117,9 @@ int main() {
     check(failures > 0 && successes > 0, "Allocation sweep missed failure or success paths");
     std::cout << "Deferred task construction allocation checks passed.\n";
 #endif
+    return 0;
+}
+
+int main() {
+    return tfl_tools::run_program(run_allocation_test);
 }

@@ -1,6 +1,7 @@
 /// @file bench_taskflowlite.cpp
-/// @brief TaskflowLite 基准测试 —— 使用 AsyncTask + start 模式
+/// @brief TaskflowLite 基准测试 —— 计时包含异步提交和结果等待
 
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <atomic>
 #include <chrono>
@@ -19,8 +20,7 @@ static void test_01() {
     tfl::Executor executor(8);
     tfl::Flow flow;
     for (int i = 0; i < kSize; ++i) flow.emplace([] { add_one(); });
-    auto task = executor.defer_async(flow, kRuns);
-    { Timer t("test_01 [32 parallel | 8 threads | 500k runs]"); task.start().get(); }
+    { Timer t("test_01 [32 parallel | 8 threads | 500k runs]"); executor.async(flow, kRuns).get(); }
     verify(kRuns * kSize);
 }
 
@@ -38,8 +38,7 @@ static void test_02() {
         if (i > 0) prev.precede(cur);
         prev = cur;
     }
-    auto task = executor.defer_async(flow, kRuns);
-    { Timer t("test_02 [32 serial  | 1 thread  | 1M runs  ]"); task.start().get(); }
+    { Timer t("test_02 [32 serial  | 1 thread  | 1M runs  ]"); executor.async(flow, kRuns).get(); }
     verify(kRuns * kSize);
 }
 
@@ -54,8 +53,7 @@ static void test_03() {
     auto mk = [&] { return flow.emplace([] { add_one(); }); };
     auto a = mk(), b1 = mk(), c1 = mk(), b2 = mk(), c2 = mk(), d = mk();
     a.precede(b1, c1); b1.precede(b2); c1.precede(c2); b2.precede(d); c2.precede(d);
-    auto task = executor.defer_async(flow, kRuns);
-    { Timer t("test_03 [diamond DAG | 2 threads | 1M runs  ]"); task.start().get(); }
+    { Timer t("test_03 [diamond DAG | 2 threads | 1M runs  ]"); executor.async(flow, kRuns).get(); }
     verify(kRuns * kNodes);
 }
 
@@ -79,8 +77,7 @@ static void run_full_connected(const char* tag) {
         }
         prev = cur;
     }
-    auto task = executor.defer_async(flow, runs);
-    { Timer tm(tag); task.start().get(); }
+    { Timer tm(tag); executor.async(flow, runs).get(); }
     verify(kNodes * runs);
 }
 static void test_04a() { run_full_connected<4, 2, 1'000'000, 2>("test_04a [4x2  full   | 2 threads |  1M runs ]"); }
@@ -104,13 +101,14 @@ static void test_05() {
         std::vector<tfl::Task> next; next.reserve(1 << d);
         for (int i = 0; i < (1 << d); ++i) {
             auto parent = flow.emplace([] { add_one(); });
-            level[2*i].precede(parent); level[2*i+1].precede(parent);
+            const auto left = std::size_t{2} * static_cast<std::size_t>(i);
+            level[left].precede(parent);
+            level[left + 1].precede(parent);
             next.push_back(parent);
         }
         level = std::move(next);
     }
-    auto task = executor.defer_async(flow, kRuns);
-    { Timer t("test_05 [binary tree | 8 threads | 500k runs]"); task.start().get(); }
+    { Timer t("test_05 [binary tree | 8 threads | 500k runs]"); executor.async(flow, kRuns).get(); }
     verify(kNodes * kRuns);
 }
 
@@ -125,8 +123,7 @@ static void test_06() {
     auto source = flow.emplace([] { add_one(); });
     auto sink   = flow.emplace([] { add_one(); });
     for (int i = 0; i < kWidth; ++i) { auto w = flow.emplace([] { add_one(); }); source.precede(w); w.precede(sink); }
-    auto task = executor.defer_async(flow, kRuns);
-    { Timer t("test_06 [1->256->1   | 8 threads | 100k runs]"); task.start().get();}
+    { Timer t("test_06 [1->256->1   | 8 threads | 100k runs]"); executor.async(flow, kRuns).get();}
     verify(kNodes * kRuns);
 }
 
@@ -146,8 +143,7 @@ static void test_07() {
             prev = cur;
         }
     }
-    auto task = executor.defer_async(flow, kRuns);
-    { Timer t("test_07 [16 pipes   | 8 threads | 200k runs]"); task.start().get(); }
+    { Timer t("test_07 [16 pipes   | 8 threads | 200k runs]"); executor.async(flow, kRuns).get(); }
     verify(kNodes * kRuns);
 }
 
@@ -165,8 +161,7 @@ static void test_08() {
         if (i > 0) grid[i-1][j].precede(grid[i][j]);
         if (j > 0) grid[i][j-1].precede(grid[i][j]);
     }
-    auto task = executor.defer_async(flow, kRuns);
-    { Timer t("test_08 [16x16 grid | 8 threads | 100k runs]"); task.start().get(); }
+    { Timer t("test_08 [16x16 grid | 8 threads | 100k runs]"); executor.async(flow, kRuns).get(); }
     verify(kNodes * kRuns);
 }
 
@@ -185,8 +180,7 @@ static void test_09() {
         rng = rng * 1'664'525u + 1'013'904'223u;
         if ((rng >> 24) < 20u) nodes[i].precede(nodes[j]);
     }
-    auto task = executor.defer_async(flow, kRuns);
-    { Timer t("test_09 [sparse DAG | 8 threads | 500k runs]"); task.start().get(); }
+    { Timer t("test_09 [sparse DAG | 8 threads | 500k runs]"); executor.async(flow, kRuns).get(); }
     verify(kN * kRuns);
 }
 
@@ -205,8 +199,7 @@ static void test_10() {
         if (count < kLoopIter - 1) { ++count; jmp.select(0); }
     });
     init.precede(process); process.precede(retry); retry.precede(process);
-    auto task = executor.defer_async(flow, 1ULL);
-    { Timer t("test_10 [jump retry  | 1 thread  |  1M iter ]"); task.start().get(); }
+    { Timer t("test_10 [jump retry  | 1 thread  |  1M iter ]"); executor.async(flow, 1ULL).get(); }
     verify(kLoopIter);
 }
 
@@ -229,8 +222,7 @@ static void test_11() {
     init.precede(branch_a, branch_b, branch_c);
     branch_a.precede(mj); branch_b.precede(mj); branch_c.precede(mj);
     mj.precede(branch_a, branch_b, branch_c);
-    auto task = executor.defer_async(flow, 1ULL);
-    { Timer t("test_11 [multi-jump  | 4 threads | 200k iter]"); task.start().get(); }
+    { Timer t("test_11 [multi-jump  | 4 threads | 200k iter]"); executor.async(flow, 1ULL).get(); }
     verify(kIter * 3);
 }
 
@@ -247,8 +239,7 @@ static void test_12() {
     auto sf = flow.emplace(std::move(inner));
     auto post = flow.emplace([] { add_one(); });
     pre.precede(sf); sf.precede(post);
-    auto task = executor.defer_async(flow, kRuns);
-    { Timer t("test_12 [subflow x1  | 4 threads | 200k runs]"); task.start().get(); }
+    { Timer t("test_12 [subflow x1  | 4 threads | 200k runs]"); executor.async(flow, kRuns).get(); }
     verify((kInner + 2) * kRuns);
 }
 
@@ -263,10 +254,8 @@ static void test_13() {
     auto sf_a = inner.emplace([] { add_one(); }); auto sf_b = inner.emplace([] { add_one(); });
     auto sf_c = inner.emplace([] { add_one(); }); auto sf_d = inner.emplace([] { add_one(); });
     sf_a.precede(sf_b, sf_c); sf_b.precede(sf_d); sf_c.precede(sf_d);
-    int loops = 0;
-    flow.emplace(std::move(inner), [&loops, kInnerRuns]() mutable noexcept { return ++loops > kInnerRuns; });
-    auto task = executor.defer_async(flow, 1ULL);
-    { Timer t("test_13 [subflow loop| 2 threads | 500k iter]"); task.start().get(); }
+    flow.emplace(std::move(inner), kInnerRuns);
+    { Timer t("test_13 [subflow loop| 2 threads | 500k iter]"); executor.async(flow, 1ULL).get(); }
     verify(4 * kInnerRuns);
 }
 
@@ -279,8 +268,7 @@ static void test_14() {
     tfl::Executor executor(1);
     tfl::Flow flow;
     flow.emplace([] { add_one(); });
-    auto task = executor.defer_async(flow, kRuns);
-    { Timer t("test_14 [empty task  | 1 thread  | 10M runs ]"); task.start().get(); }
+    { Timer t("test_14 [empty task  | 1 thread  | 10M runs ]"); executor.async(flow, kRuns).get(); }
     verify(kRuns);
 }
 
@@ -293,8 +281,7 @@ static void test_15() {
     tfl::Executor executor(8);
     tfl::Flow flow;
     for (int i = 0; i < kSize; ++i) flow.emplace([] { add_one(); });
-    auto task = executor.defer_async(flow, kRuns);
-    { Timer t("test_15 [parallel for| 8 threads | 1024 tasks x 10k runs]"); task.start().get(); }
+    { Timer t("test_15 [parallel for| 8 threads | 1024 tasks x 10k runs]"); executor.async(flow, kRuns).get(); }
     verify(kRuns * kSize);
 }
 
@@ -313,12 +300,15 @@ static void test_16() {
     for (int d = kDepth - 1; d >= 0; --d) {
         std::vector<tfl::Task> next; next.reserve(1 << d);
         for (int i = 0; i < (1 << d); ++i) {
-            auto p = flow.emplace(work); level[2*i].precede(p); level[2*i+1].precede(p); next.push_back(p);
+            auto p = flow.emplace(work);
+            const auto left = std::size_t{2} * static_cast<std::size_t>(i);
+            level[left].precede(p);
+            level[left + 1].precede(p);
+            next.push_back(p);
         }
         level = std::move(next);
     }
-    auto task = executor.defer_async(flow, kRuns);
-    { Timer t("test_16 [reduce tree | 8 threads | 127 nodes x 50k runs]"); task.start().get(); }
+    { Timer t("test_16 [reduce tree | 8 threads | 127 nodes x 50k runs]"); executor.async(flow, kRuns).get(); }
     verify(kNodes * kRuns);
 }
 
@@ -336,8 +326,7 @@ static void test_17() {
         if (i > 0) prev.precede(cur);
         prev = cur;
     }
-    auto task = executor.defer_async(flow, kRuns);
-    { Timer t("test_17 [scan chain  | 1 thread  | 128 x 100k runs]"); task.start().get(); }
+    { Timer t("test_17 [scan chain  | 1 thread  | 128 x 100k runs]"); executor.async(flow, kRuns).get(); }
     verify(kRuns * kSize);
 }
 
@@ -359,8 +348,7 @@ static void test_18() {
             if (j > 0) grid[i][j-1].precede(grid[i][j]);
         }
     }
-    auto task = executor.defer_async(flow, kRuns);
-    { Timer t("test_18 [wavefront   | 8 threads | 210 nodes x 10k runs]"); task.start().get(); }
+    { Timer t("test_18 [wavefront   | 8 threads | 210 nodes x 10k runs]"); executor.async(flow, kRuns).get(); }
     verify(kNodes * kRuns);
 }
 
@@ -378,8 +366,7 @@ static void test_19() {
     auto src = flow.emplace(light); auto sink = flow.emplace(light);
     for (int i = 0; i < kLight; ++i) { auto t = flow.emplace(light); src.precede(t); t.precede(sink); }
     for (int i = 0; i < kHeavy; ++i) { auto t = flow.emplace(heavy); src.precede(t); t.precede(sink); }
-    auto task = executor.defer_async(flow, kRuns);
-    { Timer t("test_19 [hetero      | 8 threads | 18 nodes x 100k runs]"); task.start().get(); }
+    { Timer t("test_19 [hetero      | 8 threads | 18 nodes x 100k runs]"); executor.async(flow, kRuns).get(); }
     verify(kNodes * kRuns);
 }
 
@@ -402,15 +389,14 @@ static void test_20() {
         }
         prev = cur;
     }
-    auto task = executor.defer_async(flow, kRuns);
-    { Timer t("test_20 [mem stress  | 8 threads | 2000 nodes x 500 runs]"); task.start().get(); }
+    { Timer t("test_20 [mem stress  | 8 threads | 2000 nodes x 500 runs]"); executor.async(flow, kRuns).get(); }
     verify(kNodes * kRuns);
 }
 
 // ============================================================================
 // main
 // ============================================================================
-int main(int argc, char** argv) {
+static int run_benchmarks(int argc, char** argv) {
     const int args = parse_benchmark_args(argc, argv);
     if (args != 0) return args > 0 ? 0 : 2;
     test_01(); test_02(); test_03();
@@ -419,4 +405,8 @@ int main(int argc, char** argv) {
     test_10(); test_11(); test_12(); test_13();
     test_14(); test_15(); test_16(); test_17(); test_18(); test_19(); test_20();
     return g_failures == 0 ? 0 : 1;
+}
+
+int main(int argc, char** argv) {
+    return tfl_tools::run_program(run_benchmarks, argc, argv);
 }
