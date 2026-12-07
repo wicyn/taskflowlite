@@ -36,6 +36,8 @@ int main(int argc, char** argv) {
         } else if (std::strcmp(argv[1], "vector") == 0) {
             tfl::SmallVector<int, 2> values;
             (void)values.at(0);
+        } else if (std::strcmp(argv[1], "allocation_alignment") == 0) {
+            (void)tfl::SystemAllocator::allocate(0, 3);
         }
 #if TFL_HAS_EXCEPTIONS
         else if (std::strcmp(argv[1], "callable") == 0) {
@@ -80,13 +82,14 @@ int main(int argc, char** argv) {
         return 7;
     });
     if (deferred.start().get() != 7) return 5;
-    auto coroutine = executor.async([](tfl::Coro& coro) -> tfl::CoroTask<int> {
+    auto coroutine = executor.async([&](tfl::Coro& coro) -> tfl::CoroTask<int> {
+        co_await coro.run(graph, tfl::Flow{});
         const int base = co_await coro.call([](tfl::Coro&) -> tfl::CoroTask<int> { co_return 20; });
         auto child = co_await coro.fork([] { return 22; });
         co_await coro.join();
         co_return base + child.get();
     });
-    if (coroutine.get() != 42) return 7;
+    if (coroutine.get() != 42 || count != 8) return 7;
     executor.wait_for_all();
     return executor.num_topologies() == 0 ? 0 : 6;
 }

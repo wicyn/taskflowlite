@@ -216,6 +216,11 @@ TEST_CASE("Semaphore: name setter", "[semaphore][name]") {
     REQUIRE(sem.name().empty());
     sem.name("db_pool");
     REQUIRE(sem.name() == "db_pool");
+    struct ExplicitName {
+        explicit operator std::string() const { return "converted"; }
+    };
+    sem.name(ExplicitName{});
+    REQUIRE(sem.name() == "converted");
 }
 
 // ============================================================================
@@ -242,8 +247,8 @@ TEST_CASE("Semaphore: multi-Flow contention stress", "[semaphore][stress][mt]") 
                 int now = active.fetch_add(1) + 1;
                 int prev = peak.load();
                 while (now > prev && !peak.compare_exchange_weak(prev, now)) {}
-                // Brief "work" to encourage interleaving
-                for (volatile int k = 0; k < 50; ++k) {}
+                // Give other threads a chance to contend for permits.
+                std::this_thread::yield();
                 active.fetch_sub(1);
                 total_done.fetch_add(1, std::memory_order_relaxed);
             });
@@ -290,7 +295,7 @@ TEST_CASE("Semaphore: heavy serialization with 1 permit", "[semaphore][stress][m
             if (now > 1) violations.fetch_add(1);  // should never happen
             int prev = peak.load();
             while (now > prev && !peak.compare_exchange_weak(prev, now)) {}
-            for (volatile int k = 0; k < 20; ++k) {}
+            std::this_thread::yield();
             active.fetch_sub(1);
         });
         t.acquire(mutex).release(mutex);
@@ -324,7 +329,7 @@ TEST_CASE("Semaphore: mixed heavy/light tasks under pool cap", "[semaphore][stre
             int now = active_quota.fetch_add(3) + 3;
             int prev = peak_quota.load();
             while (now > prev && !peak_quota.compare_exchange_weak(prev, now)) {}
-            for (volatile int k = 0; k < 30; ++k) {}
+            std::this_thread::yield();
             active_quota.fetch_sub(3);
             done.fetch_add(1, std::memory_order_relaxed);
         });
@@ -337,7 +342,7 @@ TEST_CASE("Semaphore: mixed heavy/light tasks under pool cap", "[semaphore][stre
             int now = active_quota.fetch_add(1) + 1;
             int prev = peak_quota.load();
             while (now > prev && !peak_quota.compare_exchange_weak(prev, now)) {}
-            for (volatile int k = 0; k < 10; ++k) {}
+            std::this_thread::yield();
             active_quota.fetch_sub(1);
             done.fetch_add(1, std::memory_order_relaxed);
         });
@@ -438,8 +443,7 @@ TEST_CASE("Semaphore: zero-count acquire/release", "[semaphore][boundary]") {
 /// @details 信号量初始值=0（事件模式），所有消费者阻塞在 acquire 上。
 ///          生产者一次性 release N 个配额后，全部消费者被唤醒执行。
 ///          关键：必须用 Semaphore{max, initial} 双参数构造——max 决定容量上限，
-///          release 时 value 钳位到 max。单参数 Semaphore{0} 会使 max=0 导致
-///          release 的配额全部被钳掉，消费者永远无法获取。
+///          release 必须满足容量约束，单参数 Semaphore{0} 没有可归还的空间。
 TEST_CASE("Semaphore: concurrent release wakeup stress", "[semaphore][concurrent][stress]") {
     TestEnv env(8);
     tfl::Semaphore sem{ 200, 0 };  // max=200, current=0 —— 事件模式
@@ -462,4 +466,27 @@ TEST_CASE("Semaphore: concurrent release wakeup stress", "[semaphore][concurrent
 
     REQUIRE(consumers_done.load() == N);
     REQUIRE(sem.value() == 0);  // 全部消费完毕
+}
+
+TEST_CASE("Semaphore: failed multi-acquire rolls back positive permits and skips zero requests", "[semaphore][regression]") {
+    tfl::Executor executor(1);
+    tfl::Semaphore resources[]{tfl::Semaphore{1}, tfl::Semaphore{1}, tfl::Semaphore{1, 0}};
+    tfl::Flow waiting, release;
+    int calls = 0;
+    auto task = waiting.emplace([&] { ++calls; });
+    task.acquire(resources[0], 0).acquire(resources[1]).acquire(resources[2]);
+    task.release(resources[0], 0).release(resources[1]).release(resources[2]);
+    release.emplace([] {}).release(resources[2]);
+    auto checked = executor.async([&](tfl::Runtime& rt) {
+        rt.run(waiting);
+        rt.cowait_until([&] { return rt.worker().queue_size() == 0; });
+        const bool restored = calls == 0 && resources[0].value() == 1 &&
+                              resources[1].value() == 1 && !resources[2].reset(1, 0);
+        rt.corun(release);
+        rt.cowait();
+        return restored;
+    });
+    REQUIRE(checked.get());
+    REQUIRE(calls == 1);
+    for (const auto& resource : resources) REQUIRE(resource.value() == 1);
 }

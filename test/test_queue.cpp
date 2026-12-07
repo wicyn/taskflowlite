@@ -35,6 +35,9 @@ TEST_CASE("BoundedQueue: zero batch and throwing overflow preserve published pre
     REQUIRE(rejected == pointers + 2);
     REQUIRE(remaining == 1);
     REQUIRE(queue.size() == 2);
+    int* overflowed = nullptr;
+    queue.push(pointers[2], [&](int*&& value) noexcept { overflowed = value; });
+    REQUIRE(overflowed == pointers[2]);
     REQUIRE(queue.steal() == pointers[0]);
     REQUIRE(queue.pop() == pointers[1]);
     REQUIRE(queue.empty());

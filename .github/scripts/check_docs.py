@@ -1,4 +1,5 @@
 """Check repository-local Markdown/HTML links without accessing the network."""
+from hashlib import sha256
 from pathlib import Path
 import re
 import sys
@@ -25,10 +26,21 @@ def main():
             target = path.parent / unquote(parsed.path)
             if not target.exists():
                 failures.append(f'{path.relative_to(ROOT)}: missing {link}')
+    guide = ROOT / 'documentation/TaskflowLite-Guide.zh-CN.md'
+    pdf = guide.with_suffix('.pdf')
+    digest = sha256(guide.read_text(encoding='utf-8').encode('utf-8')).hexdigest().encode('ascii')
+    if pdf.is_file():
+        with pdf.open('rb') as stream:
+            stream.seek(max(0, pdf.stat().st_size - 512))
+            footer = stream.read()
+        if b'\n% TaskflowLite-Markdown-SHA256 ' + digest + b'\nstartxref' not in footer:
+            failures.append(f'{pdf.name}: regenerate from the current Markdown with render_guide.mjs')
+    else:
+        failures.append(f'{pdf.name}: missing guide PDF')
     if failures:
         print('\n'.join(failures))
         return 1
-    print(f'Checked local links in {len(paths)} Markdown files.')
+    print(f'Checked local links in {len(paths)} Markdown files and the guide PDF source digest.')
     return 0
 
 

@@ -12,7 +12,7 @@ import subprocess
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE_ROOTS = {"taskflowlite", "test", "examples", "benchmarks"}
+SOURCE_ROOTS = {"taskflowlite", "test", "examples", "benchmarks", "tools"}
 EXTENSIONS = {".cpp", ".hpp", ".h"}
 
 
@@ -90,7 +90,7 @@ def check(mode, changed, build_dir):
                 units.add(name)
         selected = sorted(units)
         command = [
-            "clang-tidy-18", "-p", str(build_dir),
+            os.environ.get("CLANG_TIDY", "clang-tidy-22"), "-p", str(build_dir),
             "--header-filter=" + str(ROOT / "taskflowlite") + "/.*",
             "--checks=-*,bugprone-*,performance-*,modernize-use-nullptr,modernize-use-override",
             "--warnings-as-errors=bugprone-*",

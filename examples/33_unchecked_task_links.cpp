@@ -1,5 +1,6 @@
 /// @file 33_unchecked_task_links.cpp
 /// @brief 已知合法的 DAG 使用编译期建边策略；对比纯连边耗时。
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <algorithm>
 #include <array>
@@ -37,7 +38,7 @@ double build_and_run(tfl::Executor& executor) {
 }
 }
 
-int main() {
+static int run_example() {
     tfl::Executor executor(2);
     std::array<double, 5> checked{}, unchecked{};
     for (std::size_t round = 0; round < checked.size(); ++round) {
@@ -62,4 +63,8 @@ int main() {
     chain.linearize<false>({a, b, c});
     executor.async(chain).get();
     return 0;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

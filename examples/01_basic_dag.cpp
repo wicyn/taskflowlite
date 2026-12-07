@@ -2,13 +2,14 @@
 /// @brief 入门示例：构建 DAG，展示 emplace / precede / succeed / async 基础用法。
 ///   涵盖 4 种 Lambda 捕获模式：引用捕获、参数转发、初始化捕获、混合使用。
 
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <functional>
 #include <iostream>
 #include <string>
 #include <syncstream>
 
-int main() {
+static int run_example() {
     std::osyncstream(std::cout) << "=== Example 01: Basic DAG ===\n";
     tfl::Executor executor(4);
     tfl::Flow flow;
@@ -43,8 +44,12 @@ int main() {
     D.succeed(B, C);
 
     // 提交并等待完成
-    executor.async(flow).wait();
+    executor.async(flow).get();
 
     std::osyncstream(std::cout) << "All tasks completed!\n";
     return 0;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

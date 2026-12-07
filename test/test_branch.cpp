@@ -15,10 +15,9 @@
 ///   - MultiBranch::select_all()              广播选择全部
 ///   - MultiBranch::reset()                   清除累积的选择
 ///   - MultiBranch::operator[](i)             单索引代理
-///   - MultiBranch::operator[](i, j, ...)     多索引代理（编译期长度检查）
+///   - MultiBranch::operator()(i, j, ...)     同时选中多个后继
 ///
-/// Branch 使用"协作式（差值）"语义：未选中的后继不会永久阻塞；
-/// 但本测试中 Branch 节点是其所有后继的唯一前驱，因此未选中即意味着不执行。
+/// Branch 对选中的每个后继贡献一次强前驱到达。后继的全部强前驱到齐后才会执行。
 
 #include "test_common.hpp"
 
@@ -77,7 +76,7 @@ TEST_CASE("Branch: reset blocks all successors", "[branch][reset]") {
     tfl::Flow flow;
     std::atomic<bool> any{ false };
 
-    auto br = flow.emplace([](tfl::Branch& b) { b.reset(); });
+    auto br = flow.emplace([](tfl::Branch& b) { b.select(1).reset(); });
     auto p0 = flow.emplace([&] { any.store(true); });
     auto p1 = flow.emplace([&] { any.store(true); });
     br.precede(p0, p1);
@@ -186,14 +185,16 @@ TEST_CASE("MultiBranch: reset clears accumulated selections", "[branch][multi][r
     REQUIRE(hits.load() == 0);
 }
 
-/// @test [branch][multi][operator] 多索引 operator[i, j, k] = {bool, bool, bool}。
-TEST_CASE("MultiBranch: operator[multi-index] compile-time length check", "[branch][multi][operator]") {
+/// @test [branch][multi][operator] 用调用运算符批量选中，再用单索引代理调整选择。
+TEST_CASE("MultiBranch: adjust selected targets with single-index proxies", "[branch][multi][operator]") {
     TestEnv env;
     tfl::Flow flow;
     std::atomic<int> ran[3] = { 0, 0, 0 };
 
     auto mb = flow.emplace([](tfl::MultiBranch& m) {
-        m.select(0, 2).unselect(1);
+        m(0, 1);
+        m[1] = false;
+        m[2] = true;
         });
     auto p0 = flow.emplace([&] { ran[0].store(1); });
     auto p1 = flow.emplace([&] { ran[1].store(1); });
@@ -205,4 +206,3 @@ TEST_CASE("MultiBranch: operator[multi-index] compile-time length check", "[bran
     REQUIRE(ran[1].load() == 0);
     REQUIRE(ran[2].load() == 1);
 }
-          

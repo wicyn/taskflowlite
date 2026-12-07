@@ -32,9 +32,6 @@ consteval bool count_overloads() {
     static_assert(submission_counts<tfl::TaskGroup, I, Accepted>);
     static_assert(requires(tfl::Flow& f, I n) { f.emplace_object<Module>(n); } == Accepted);
     static_assert(requires(tfl::Flow& f, I n) { f.emplace_object<Module>(std::tuple{}, n); } == Accepted);
-    static_assert(requires(tfl::Task& t, Module& g, I n) { t.work(g, n); } == Accepted);
-    static_assert(requires(tfl::Task& t, I n) { t.work_object<Module>(n); } == Accepted);
-    static_assert(requires(tfl::Task& t, I n) { t.work_object<Module>(std::tuple{}, n); } == Accepted);
     static_assert(requires(tfl::Executor& e, Module& g, I n) { e.defer_async(g, n); } == Accepted);
     static_assert(requires(tfl::Executor& e, Module& g, I n) {
         e.defer_async(g, n, tfl::noop_callback{});
@@ -91,16 +88,17 @@ TEMPLATE_TEST_CASE("Module counts: snapshot integer values and reset on each exe
     SECTION("emplace object with tuple") {
         verify(outer.emplace_object<Module>(std::tuple{}, num).object());
     }
-    SECTION("replace borrowed module") {
-        Module module;
-        outer.placeholder().work(module, num);
-        verify(module);
-    }
-    SECTION("replace object") {
-        verify(outer.placeholder().work_object<Module>(num));
-    }
-    SECTION("replace object with tuple") {
-        verify(outer.placeholder().work_object<Module>(std::tuple{}, num));
+    SECTION("move-owned flow module") {
+        auto state = std::make_shared<int>(0);
+        tfl::Flow inner;
+        inner.emplace([state] { ++*state; });
+        auto task = outer.emplace(std::move(inner), num);
+        num = TestType{};
+        REQUIRE(task.type() == tfl::TaskType::Graph);
+        env.executor.corun(outer);
+        REQUIRE(*state == expected);
+        env.executor.corun(outer);
+        REQUIRE(*state == expected * 2);
     }
 }
 
@@ -151,4 +149,22 @@ TEMPLATE_TEST_CASE("Coro counts: integer values select fork and silent fork over
     }).get();
     REQUIRE(module.calls == static_cast<int>(num) * 3);
     REQUIRE(callbacks == 2);
+}
+
+TEST_CASE("Module predicates receive a fresh zero-based index on each submission", "[module][count]") {
+    tfl::Executor executor(2);
+    tfl::Flow inner, outer;
+    std::vector<std::uint64_t> observed;
+    int calls = 0;
+    inner.emplace([&] { ++calls; });
+    outer.emplace(inner, [&](const std::uint64_t& i) {
+        observed.push_back(i);
+        return i == 2;
+    });
+    executor.async(outer, 2).get();
+    REQUIRE(calls == 4);
+    REQUIRE(observed == std::vector<std::uint64_t>{0, 1, 2, 0, 1, 2});
+    REQUIRE_THROWS_AS(inner.emplace(inner), tfl::Exception);
+    REQUIRE_THROWS_AS(inner.emplace(std::move(inner), 1), tfl::Exception);
+    REQUIRE(inner.size() == 1);
 }

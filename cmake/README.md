@@ -25,7 +25,7 @@ ctest --preset windows-asan
 | `TFL_BUILD_TESTS` | OFF | 构建并注册单元测试 |
 | `TFL_TEST_HEADERS` | ON | 启用测试时普通与禁用异常模式下逐头文件编译 |
 | `TFL_TEST_CORE_ALLOCATION_FAILURE` | ON | 普通构建中运行独立的依赖登记失败回滚测试 |
-| `TFL_BUILD_BENCHMARKS` | OFF | 构建对比基准和 core API 基准 |
+| `TFL_BUILD_BENCHMARKS` | OFF | 构建 Taskflow 对比、core API 和内存池基准 |
 | `TFL_BUILD_DOCS` | OFF | 提供 Doxygen 的 `GenerateDocs` 目标 |
 | `TFL_SANITIZER` | OFF | OFF / ASAN / TSAN，互斥 |
 | `TFL_NATIVE_ARCH` | OFF | GCC/Clang 内部 Release 目标启用 `-march=native` |
@@ -62,7 +62,7 @@ cmake -S . -B build/docs -DTFL_BUILD_EXAMPLES=OFF -DTFL_BUILD_DOCS=ON
 cmake --build build/docs --target GenerateDocs
 ```
 
-自定义头文件安装目录使用 `CMAKE_INSTALL_INCLUDEDIR`。
+目标平台须为 64 位。包内含 MIT 许可证，可整体迁移安装前缀。自定义头文件安装目录使用 `CMAKE_INSTALL_INCLUDEDIR`。安装包在下游配置时检测该工具链是否需要 `libatomic`，可在不同的 64 位工具链间复用。
 下游通过 `find_package(TaskflowLite CONFIG REQUIRED)` 和
 `TaskflowLite::taskflowlite` 使用安装包。
 
@@ -79,4 +79,26 @@ target_compile_definitions(app PRIVATE TFL_ENABLE_EXCEPTIONS=0)
 普通 Catch2 测试包含抛异常场景，不应给整个测试构建统一添加禁用异常选项。默认构建会单独生成 `tfl_test_opt_out`、`tfl_test_no_exceptions`、无异常头文件检查和示例 37；CTest 同时检查正常执行与终止路径。安装导出目标不会强制改变应用的异常配置。
 
 协程要求编译器具备 C++20 coroutine 支持，直接使用公共入口头文件即可。普通测试和无异常测试
-均实例化 `CoroTask` / `call` / `fork` / `join`；安装包消费检查也验证协程入口。
+均实例化 `CoroTask` / `call` / `fork` / `join` / `run`；安装包消费检查也验证协程入口。
+
+## 全局内存池配置
+
+Work 节点和协程帧默认使用全局池。如需改为系统分配，给使用本库的目标统一设置编译宏。
+
+```cmake
+target_compile_definitions(app PRIVATE TFL_ENABLE_GLOBAL_MEMORY_POOL=0)
+```
+
+两种配置下，显式构造的 `MemoryPool`、`ObjectPool` 和 `BlockPool` 都持有自己的存储。[分配接口与生命周期](../documentation/memory-design-options.md)
+
+## 生成中文 PDF 手册
+
+在仓库根目录运行，Node 依赖和中间文件保存到 `build/guide`。生成器从 Markdown 渲染全部 Mermaid 图与目录，并在 PDF 中写入正文的 SHA-256。环境变量 `CHROMIUM_PATH` 可指定已有 Chromium，使用该变量时可以跳过浏览器安装命令。渲染机须安装支持中文的字体。
+
+```sh
+npm install --prefix build/guide --no-save marked@16 mermaid@11.12.0 playwright@1
+npm exec --prefix build/guide -- playwright install chromium
+node documentation/render_guide.mjs
+cmake -E copy build/guide/TaskflowLite-Guide.zh-CN.pdf documentation/TaskflowLite-Guide.zh-CN.pdf
+python .github/scripts/check_docs.py
+```

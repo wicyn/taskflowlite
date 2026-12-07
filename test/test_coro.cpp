@@ -64,7 +64,7 @@ tfl::CoroTask<bool> aligned_frame(tfl::Coro& coro, int depth) {
 
 tfl::CoroTask<int> recurse(tfl::Coro& coro, int depth, int& alive) {
     FrameGuard guard(alive);
-    // Keep data live across suspension and force the Stacklet expansion path.
+    // Keep large frames live simultaneously across nested suspensions.
     std::array<int, 2048> data{};
     data.front() = depth;
     data.back() = depth + 1;
@@ -74,8 +74,6 @@ tfl::CoroTask<int> recurse(tfl::Coro& coro, int depth, int& alive) {
     });
     co_return child + data.back() - data.front();
 }
-
-} // namespace
 
 TEST_CASE("Coro: callable concepts and non-owning public surface", "[coro][concepts]") {
     STATIC_REQUIRE(tfl::coro_task<tfl::CoroTask<int>>);
@@ -142,7 +140,7 @@ TEST_CASE("Coro: graph nodes repeat and preserve dependencies", "[coro][flow]") 
     REQUIRE(value == 60);
 }
 
-TEST_CASE("Coro: root and nested frames preserve default new alignment", "[coro][stack][alignment]") {
+TEST_CASE("Coro: root and nested frames preserve default new alignment", "[coro][alignment]") {
     tfl::Executor executor(GENERATE(1, 4));
     auto result = executor.async([](tfl::Coro& coro) { return aligned_frame(coro, 5); });
     CHECK(result.get());
@@ -161,6 +159,27 @@ TEST_CASE("Coro: root and nested frames preserve default new alignment", "[coro]
     });
     executor.corun(flow);
     CHECK(graph_aligned);
+}
+
+TEST_CASE("Coro: sized frame allocation pairs preserve requested alignment", "[coro][alignment]") {
+    struct alignas(128) Result { int value; };
+    using Promise = tfl::CoroTask<Result>::promise_type;
+    static_assert(alignof(Promise) >= alignof(Result));
+    auto* frame = Promise::operator new(sizeof(Promise));
+    CHECK(reinterpret_cast<std::uintptr_t>(frame) % alignof(Promise) == 0);
+    Promise::operator delete(frame, sizeof(Promise));
+    using VoidPromise = tfl::CoroTask<>::promise_type;
+    constexpr std::align_val_t align{256};
+    frame = VoidPromise::operator new(1024, align);
+    CHECK(reinterpret_cast<std::uintptr_t>(frame) % 256 == 0);
+    VoidPromise::operator delete(frame, 1024, align);
+
+    tfl::Executor executor(1);
+    auto result = executor.async([](tfl::Coro& coro) -> tfl::CoroTask<Result> {
+        co_await coro.join();
+        co_return Result{42};
+    });
+    CHECK(result.get().value == 42);
 }
 
 TEST_CASE("Coro: async and deferred results retain value and reference types", "[coro][async]") {
@@ -291,11 +310,9 @@ TEST_CASE("Coro: fork dependencies join and graph overloads", "[coro][fork]") {
 TEST_CASE("Coro: fork rejects idle dependencies without submitting the child", "[coro][fork][exception]") {
     tfl::Executor executor(1);
     auto idle = executor.defer_async([] {});
-    // AsyncTask currently hides m_work from Coro; use its public Future base.
-    tfl::AsyncFuture<void> dependency = idle;
     std::atomic<int> count{0};
     auto parent = executor.async([&](tfl::Coro& coro) -> tfl::CoroTask<> {
-        auto child = co_await coro.fork([&] { ++count; }, dependency);
+        auto child = co_await coro.fork([&] { ++count; }, idle);
         co_await coro.join();
         child.get();
     });
@@ -310,9 +327,8 @@ TEST_CASE("Coro: a pending fork dependency lets the parent continue", "[coro][fo
     tfl::Executor executor(GENERATE(1, 4));
     tfl::Semaphore gate(1, 0);
     auto predecessor = executor.defer_async([] { return 20; }).acquire(gate).start();
-    tfl::AsyncFuture<int> dependency = predecessor;
     auto parent = executor.async([&](tfl::Coro& coro) -> tfl::CoroTask<int> {
-        auto child = co_await coro.fork([dependency] { return dependency.get() + 22; }, dependency);
+        auto child = co_await coro.fork([predecessor] { return predecessor.get() + 22; }, predecessor);
         // No child can finish until this statement executes after fork's await.
         executor.defer_async([] {}).release(gate).start();
         co_await coro.join();
@@ -374,3 +390,5 @@ TEST_CASE("Coro: unawaited operations release captures without executing", "[cor
     parent.get();
     REQUIRE(weak.expired());
 }
+
+}  // namespace

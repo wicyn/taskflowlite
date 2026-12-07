@@ -6,7 +6,7 @@
 ///   1. **压力测试**：大规模，验证调度器在大量任务下正确工作；
 ///   2. **属性测试**：使用随机生成的输入验证不变式（拓扑序、计数等）。
 ///
-/// 随机测试使用 std::mt19937 并设置固定种子，确保失败可复现。
+/// 随机拓扑同时覆盖固定回归种子与 Catch2 运行种子，可用 --rng-seed 重放。
 
 #include "test_common.hpp"
 
@@ -133,7 +133,9 @@ TEST_CASE("Stress: random DAG topological order correctness", "[stress][random][
 
     constexpr int N = 200;
     constexpr int MAX_DEPS_PER_NODE = 5;
-    std::mt19937 rng(42);
+    const auto seed = GENERATE(42u, Catch::getSeed());
+    CAPTURE(seed);
+    std::mt19937 rng(seed);
 
     struct NodeInfo {
         std::vector<int> deps;
@@ -255,8 +257,8 @@ TEST_CASE("Stress: semaphore rate-limiting heavy contention", "[stress][semaphor
             int now = active.fetch_add(1) + 1;
             int prev = peak.load();
             while (now > prev && !peak.compare_exchange_weak(prev, now)) {}
-            // 非常短的"工作"
-            for (volatile int k = 0; k < 100; ++k) {}
+            // 让其他就绪线程有机会同时争用配额。
+            std::this_thread::yield();
             active.fetch_sub(1);
             done.fetch_add(1);
         });

@@ -12,6 +12,7 @@
 ///   - task.start(deps...)  提交任务并声明依赖
 ///   - task.wait() / task.get()        阻塞等待 / 等待 + 取异常
 
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <iostream>
 #include <atomic>
@@ -20,7 +21,7 @@
 #include <chrono>
 #include <syncstream>
 
-int main() {
+static int run_example() {
     std::osyncstream(std::cout) << "=== Example 14: AsyncTask Explicit Dependency Chain ===\n\n";
 
     tfl::Executor executor(4);
@@ -104,4 +105,8 @@ int main() {
     }
 
     return 0;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

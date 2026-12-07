@@ -1,6 +1,7 @@
 /// @file bench_taskflow.cpp
 /// @brief Taskflow 基准测试 —— 与 bench_taskflowlite.cpp 结构完全一致
 
+#include "../tools/run_program.hpp"
 #include <taskflow/taskflow.hpp>
 #include <atomic>
 #include <chrono>
@@ -100,7 +101,9 @@ static void test_05() {
         std::vector<tf::Task> next; next.reserve(1 << d);
         for (int i = 0; i < (1 << d); ++i) {
             auto parent = flow.emplace([] { add_one(); });
-            level[2*i].precede(parent); level[2*i+1].precede(parent);
+            const auto left = std::size_t{2} * static_cast<std::size_t>(i);
+            level[left].precede(parent);
+            level[left + 1].precede(parent);
             next.push_back(parent);
         }
         level = std::move(next);
@@ -193,10 +196,9 @@ static void test_10() {
     auto process = flow.emplace([] { add_one(); });
     int count = 0;
     auto retry = flow.emplace([&count, kLoopIter]() -> int {
-        if (count < kLoopIter - 1) { ++count; return 0; } return 1;
+        if (count < kLoopIter - 1) { ++count; return 0; } return -1;
     });
-    auto end = flow.emplace([] {});
-    init.precede(process); process.precede(retry); retry.precede(process, end);
+    init.precede(process); process.precede(retry); retry.precede(process);
     { Timer t("test_10 [cond loop  | 1 thread  |  1M iter ]"); executor.run(flow).get(); }
     verify(kLoopIter);
 }
@@ -216,12 +218,11 @@ static void test_11() {
     int count = 0;
     auto mj = flow.emplace([&count, kIter]() -> tf::SmallVector<int> {
         if (count++ < kIter - 1) return {0, 1, 2};
-        return {3};
+        return {};
     });
-    auto end = flow.emplace([] {});
     init.precede(branch_a, branch_b, branch_c);
     branch_a.precede(mj); branch_b.precede(mj); branch_c.precede(mj);
-    mj.precede(branch_a, branch_b, branch_c, end);
+    mj.precede(branch_a, branch_b, branch_c);
     { Timer t("test_11 [multi-cond  | 4 threads | 200k iter]"); executor.run(flow).get(); }
     verify(kIter * 3);
 }
@@ -237,7 +238,7 @@ static void test_12() {
     for (int i = 0; i < kInner; ++i) inner.emplace([] { add_one(); });
     tf::Taskflow flow;
     auto pre  = flow.emplace([] { add_one(); });
-    auto sf   = flow.emplace([&inner](tf::Subflow& sf) { sf.executor().corun(inner); });
+    auto sf   = flow.composed_of(inner);
     auto post = flow.emplace([] { add_one(); });
     pre.precede(sf); sf.precede(post);
     { Timer t("test_12 [subflow x1  | 4 threads | 200k runs]"); executor.run_n(flow, kRuns).get(); }
@@ -304,7 +305,11 @@ static void test_16() {
     for (int d = kDepth - 1; d >= 0; --d) {
         std::vector<tf::Task> next; next.reserve(1 << d);
         for (int i = 0; i < (1 << d); ++i) {
-            auto p = flow.emplace(work); level[2*i].precede(p); level[2*i+1].precede(p); next.push_back(p);
+            auto p = flow.emplace(work);
+            const auto left = std::size_t{2} * static_cast<std::size_t>(i);
+            level[left].precede(p);
+            level[left + 1].precede(p);
+            next.push_back(p);
         }
         level = std::move(next);
     }
@@ -396,7 +401,7 @@ static void test_20() {
 // ============================================================================
 // main
 // ============================================================================
-int main(int argc, char** argv) {
+static int run_benchmarks(int argc, char** argv) {
     const int args = parse_benchmark_args(argc, argv);
     if (args != 0) return args > 0 ? 0 : 2;
     test_01(); test_02(); test_03();
@@ -405,4 +410,8 @@ int main(int argc, char** argv) {
     test_10(); test_11(); test_12(); test_13();
     test_14(); test_15(); test_16(); test_17(); test_18(); test_19(); test_20();
     return g_failures == 0 ? 0 : 1;
+}
+
+int main(int argc, char** argv) {
+    return tfl_tools::run_program(run_benchmarks, argc, argv);
 }

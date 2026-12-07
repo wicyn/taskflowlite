@@ -12,6 +12,7 @@ int main() {
     executor.async(flow).get();
     executor.corun(flow);
     auto result = executor.async([&](tfl::Runtime& rt) {
+        tfl::ScopedExceptionAnchor anchor(rt);
         tfl::TaskGroup group(rt);
         group.corun(flow);
         auto first = group.async([] { return 20; });
@@ -20,7 +21,8 @@ int main() {
         return last.get();
     });
     if (result.get() != 42) return 1;
-    auto coroutine = executor.async([](tfl::Coro& coro) -> tfl::CoroTask<int> {
+    auto coroutine = executor.async([&](tfl::Coro& coro) -> tfl::CoroTask<int> {
+        co_await coro.run(flow, tfl::Flow{});
         const int base = co_await coro.call([](tfl::Coro&) -> tfl::CoroTask<int> { co_return 20; });
         auto child = co_await coro.fork([] { return 22; });
         co_await coro.join();
@@ -28,5 +30,5 @@ int main() {
     });
     if (coroutine.get() != 42) return 1;
     tfl::Semaphore gate(1);
-    return count.load() == 6 && gate.reset(2) && gate.value() == 2 ? 0 : 1;
+    return count.load() == 8 && gate.reset(2) && gate.value() == 2 ? 0 : 1;
 }

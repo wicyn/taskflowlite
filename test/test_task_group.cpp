@@ -60,7 +60,7 @@ TEST_CASE("TaskGroup: graph overloads", "[task-group][graph]") {
         (void)flow.emplace([&] { ++count; });
         tfl::TaskGroup group(rt);
         auto callback = [&] { ++callbacks; };
-        auto predicate = [&] { return count == 3; };
+        auto predicate = [](std::uint64_t iteration) { return iteration == 3; };
         switch (mode) {
         case 0: (void)group.async(flow); break;
         case 1: (void)group.async(flow, callback); break;
@@ -75,6 +75,7 @@ TEST_CASE("TaskGroup: graph overloads", "[task-group][graph]") {
         case 10: group.silent_async(flow, predicate); break;
         case 11: group.silent_async(flow, predicate, callback); break;
         case 12: group.run(flow); break;
+        default: throw std::logic_error("Unknown graph overload");
         }
         group.cowait();  // flow 的生命周期必须覆盖全部子任务
     });

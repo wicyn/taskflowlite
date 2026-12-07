@@ -67,7 +67,7 @@ TEST_CASE("Runtime: implicit wait — framework auto-waits after parent invoke r
 // ============================================================================
 
 /// @section async-dispatch-results
-/// @test [runtime][async] Runtime::async 返回 Future，可获取计算结果。
+/// @test [runtime][async] Runtime::async 返回 AsyncFuture<int>，可读取计算结果。
 TEST_CASE("Runtime: async dispatches result-returning sub-tasks", "[runtime][async]") {
     TestEnv env;
     tfl::Flow flow;
@@ -75,7 +75,7 @@ TEST_CASE("Runtime: async dispatches result-returning sub-tasks", "[runtime][asy
 
     flow.emplace([&](tfl::Runtime& rt) {
         auto fut = rt.async([] { return 17 * 2; });
-        // 必须显式等待才能获取结果
+        // 先协作等待，再读取已完成子任务的结果。
         rt.cowait_until([&]() noexcept {
             return fut.done();
         });

@@ -1,6 +1,7 @@
 ﻿/// @file 17_cancellation.cpp
 /// @brief 演示协作式取消：通过 request_stop() 提前终止任务。
 
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <iostream>
 #include <thread>
@@ -8,7 +9,7 @@
 #include <chrono>
 #include <syncstream>
 
-int main() {
+static int run_example() {
     std::osyncstream(std::cout) << "=== Example 17: Cooperative Cancellation ===\n\n";
 
     // ================================================================
@@ -114,7 +115,7 @@ int main() {
             loop_count.fetch_add(1, std::memory_order_relaxed);
         }).name("LoopBody");
 
-        auto pred = [&loop_count, max_loops]() mutable noexcept {
+        auto pred = [&loop_count, max_loops](std::uint64_t) noexcept {
             return loop_count.load(std::memory_order_relaxed) >= max_loops;
         };
 
@@ -126,4 +127,8 @@ int main() {
     }
 
     return 0;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

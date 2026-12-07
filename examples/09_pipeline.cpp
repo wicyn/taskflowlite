@@ -2,6 +2,7 @@
 /// @brief 演示基于 Runtime + silent_async 实现的 Map-Reduce（拆分-计算-聚合）并发流水线。
 ///   Map 阶段通过 Runtime::silent_async 动态扇出 chunk，Reduce 阶段等待所有 chunk 完成后汇总。
 
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <functional>
 #include <iostream>
@@ -9,7 +10,7 @@
 #include <atomic>
 #include <syncstream>
 
-int main() {
+static int run_example() {
     std::osyncstream(std::cout) << "=== Example 09: Map-Reduce Pipeline ===\n";
 
     tfl::Executor executor(4);
@@ -45,8 +46,12 @@ int main() {
 
     map_task.precede(reduce_task);
 
-    executor.async(flow).wait();
+    executor.async(flow).get();
 
     std::osyncstream(std::cout) << "Pipeline example complete!\n";
-    return 0;
+    return global_sum.load() == 100 ? 0 : 1;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

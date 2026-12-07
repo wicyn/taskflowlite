@@ -62,19 +62,30 @@ auto answer = executor.async([](tfl::Coro& coro) -> tfl::CoroTask<int> {
 - `AsyncFuture::wait/get` 会阻塞 Worker，不能代替 `co_await coro.join()`。
 
 动态依赖只保证完成顺序，完整规则见[异步依赖说明](async-task-dependency-design.md)。
-当前 core 的 `Coro::fork(..., AsyncTask)` 实例化会遇到私有成员访问错误；不修改 core 时，
-先转换为公开基类句柄再传入：
+已启动或完成的 `AsyncTask` 可直接传给 `fork`，空依赖跳过，Idle 前驱在提交时报告错误。
 
 ```cpp
 auto deferred = executor.defer_async([] { return 21; });
 deferred.start();
-tfl::AsyncFuture<int> dependency = deferred;
-auto answer = executor.async([dependency](tfl::Coro& coro) -> tfl::CoroTask<int> {
-    auto child = co_await coro.fork([dependency] { return dependency.get() * 2; }, dependency);
+auto answer = executor.async([deferred](tfl::Coro& coro) -> tfl::CoroTask<int> {
+    auto child = co_await coro.fork([deferred] { return deferred.get() * 2; }, deferred);
     co_await coro.join();
     co_return child.get();
 });
 ```
+
+## 执行多张图
+
+```cpp
+auto result = executor.async([&](tfl::Coro& coro) -> tfl::CoroTask<void> {
+    auto batch = coro.run(left, right);
+    co_await batch;
+    co_await batch;  // 上一批已经完成
+});
+result.get();
+```
+
+`run` 在等待时启动所有图，当前协程让出 Worker；在恢复点传播本批图的异常。操作借用可变左值图，拥有右值图持有者。每批图及嵌套模块必须互不重叠，借用对象须覆盖每次等待。操作允许顺序复用，锚点已有的停止状态随操作保留。`run<false>` 从独立停止域启动。
 
 ## 外部操作与 CoroToken
 
@@ -114,9 +125,9 @@ Token 使用弱控制块，**不拥有 Coro 对象本身**。I/O 适配器仍须
 同一协程可在不同 Worker 上恢复。`coro.worker()` 只表示本次实际执行线程，不能跨挂起点
 保存 Worker 引用；外部线程只使用 Token。所属 Executor、借用图和业务对象必须保持有效。
 
-协程帧来自 Coro 的 Stacklet，按 LIFO 创建与回收；Worker 缓存默认大小的空段，大段归还时释放。
-当前只保证 `alignof(std::max_align_t)` 对齐，不应依赖过对齐帧。`call` 的即时回收使嵌套调用
-满足该顺序。不要将绑定 Worker 的 TaskGroup / ScopedExceptionAnchor 跨挂起点保存。
+协程帧通过 `tfl::default_memory_pool` 申请，可以在恢复执行的 Worker 上归还。默认池将超出 64 KiB 或要求高于默认 new 对齐的请求交给 `SystemAllocator`。将 `TFL_ENABLE_GLOBAL_MEMORY_POOL` 设为 0 时，全局入口的所有请求都使用系统分配器。见[内存池与系统分配](memory-design-options.md)。
+只传帧大小的 C++20 协程分配接口能保证默认对齐和 Promise 类型的对齐。跨挂起点保存更高对齐的局部对象时，应使用独立的过对齐存储。
+不要将绑定 Worker 的 TaskGroup / ScopedExceptionAnchor 跨挂起点保存。
 
-回归覆盖见 `test_coro.cpp`、`test_coro_awaiter.cpp`、`test_stack.cpp`；无异常模式由
+回归覆盖见 `test_coro.cpp`、`test_coro_awaiter.cpp`、`test_memory_pool.cpp`；无异常模式由
 `no_exceptions.cpp` 单独实例化。运行方式见[测试指南](../test/README.md)。

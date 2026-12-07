@@ -1,12 +1,9 @@
-#define CATCH_CONFIG_MAIN
-
 #include "../taskflowlite/taskflowlite.hpp"
 #include <functional>
 #include "catch_amalgamated.hpp"
 
 #include <atomic>
 #include <chrono>
-#include <future>
 #include <numeric>
 #include <vector>
 #include <mutex>
@@ -55,15 +52,16 @@ TEST_CASE("Flow: Erase and Clear", "[flow]") {
     REQUIRE(flow.empty() == true);
 }
 
-TEST_CASE("Flow: Batch Emplace (Tuple & Args)", "[flow]") {
+TEST_CASE("Flow: batch emplace preserves pack order", "[flow]") {
     tfl::Flow flow;
     int counter = 0;
 
     // Pack 批量插入
     auto [t1, t2] = flow.emplace(
-        tfl::pack{std::bind_front([](int a) { /* don't assert inside worker */ }, 42)},
-        tfl::pack{std::bind_front([](int& c) { c = 100; }, std::ref(counter))}
-        );
+        tfl::pack{std::bind_front([&counter](int value) { counter = value; }, 42)},
+        tfl::pack{std::bind_front([](int& value) { value += 58; }, std::ref(counter))}
+    );
+    t1.precede(t2);
 
     REQUIRE(flow.size() == 2);
     tfl::Executor executor(1);
@@ -215,17 +213,16 @@ TEST_CASE("Runtime: Dynamic Async & Cowait", "[runtime]") {
     REQUIRE(result.load() == 30);
 }
 
-TEST_CASE("Subflow: Predicate Condition Loop", "[subflow]") {
+TEST_CASE("Module: Predicate Condition Loop", "[subflow]") {
     tfl::Flow main_flow;
     tfl::Flow sub_flow;
     std::atomic<int> runs{0};
 
     sub_flow.emplace([&] { runs.fetch_add(1); });
 
-    int loops = 0;
-    // 使用谓词循环：执行 4 次
-    main_flow.emplace(std::move(sub_flow), [&loops]() mutable noexcept {
-        return (++loops) > 4;
+    // 谓词在每轮之前检查从零开始的索引。
+    main_flow.emplace(std::move(sub_flow), [](std::uint64_t iteration) noexcept {
+        return iteration == 4;
     });
     tfl::Executor executor(2);
     executor.async(main_flow).wait();

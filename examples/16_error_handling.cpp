@@ -1,12 +1,13 @@
 ﻿/// @file 16_error_handling.cpp
 /// @brief 演示异常处理：AsyncFuture::get、图内传播和 TaskGroup 局部异常处理。
 
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <iostream>
 #include <stdexcept>
 #include <syncstream>
 
-int main() {
+static int run_example() {
     std::osyncstream(std::cout) << "=== Example 16: Error Handling ===\n\n";
     tfl::Executor executor(4);
     int caught = 0;
@@ -74,4 +75,8 @@ int main() {
     });
     executor.wait_for_all();
     return caught == 4 && !downstream_ran ? 0 : 1;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

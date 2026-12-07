@@ -9,9 +9,9 @@
 ///   E13 ⏸ 0 worker 行为
 ///   E14 ✓ 巨大 worker 数不挂 / 10 万节点链
 ///   X2  ✓ 多 Flow + 异常: 全部完成，无 hang
-///   X4  ✓ Subflow + Condition + 嵌套 Subflow
+///   X4  ✓ Module + Condition + 嵌套 Module
 ///   X5  ✓ Executor 在压力下析构
-///   F8  ✓ Subflow 完成后父任务才视为完成
+///   F8  ✓ Module 完成后父任务才视为完成
 
 #include "test_common.hpp"
 
@@ -54,11 +54,11 @@ TEST_CASE("Integration: executor destructor joins all workers", "[integration][e
 }
 
 // ============================================================================
-// 第 2 节: 深度嵌套 Subflow (F8, X4)
+// 第 2 节: 深度嵌套 Module (F8, X4)
 // ============================================================================
 
-/// @test [integration][subflow][nested] F8+X4: 三层深度 Subflow 嵌套
-TEST_CASE("Integration: three-level deep Subflow nesting", "[integration][subflow][nested]") {
+/// @test [integration][subflow][nested] F8+X4: 三层深度 Module 嵌套
+TEST_CASE("Integration: three-level deep Module nesting", "[integration][subflow][nested]") {
     TestEnv env;
     std::atomic<int> innermost{0}, middle{0}, outermost{0};
 
@@ -87,8 +87,8 @@ TEST_CASE("Integration: three-level deep Subflow nesting", "[integration][subflo
     REQUIRE(outermost.load() == 2);
 }
 
-/// @test [integration][subflow][repeat-nested] 嵌套 subflow + 固定次数循环
-TEST_CASE("Integration: nested subflow with repeat counts", "[integration][subflow][repeat][nested]") {
+/// @test [integration][subflow][repeat-nested] 嵌套模块 + 固定次数循环
+TEST_CASE("Integration: nested module with repeat counts", "[integration][subflow][repeat][nested]") {
     TestEnv env;
     std::atomic<int> leaf{0};
 
@@ -111,11 +111,11 @@ TEST_CASE("Integration: nested subflow with repeat counts", "[integration][subfl
 }
 
 // ============================================================================
-// 第 3 节: Condition + Subflow 混合 (X4)
+// 第 3 节: Condition + Module 混合 (X4)
 // ============================================================================
 
-/// @test [integration][condition][subflow] Branch 条件路由到 Subflow 或 Basic 任务
-TEST_CASE("Integration: condition task routing to Subflow vs basic", "[integration][condition][subflow]") {
+/// @test [integration][condition][subflow] Branch 条件路由到 Module 或 Basic 任务
+TEST_CASE("Integration: condition task routing to Module vs basic", "[integration][condition][subflow]") {
     TestEnv env;
 
     for (int route = 0; route < 2; ++route) {
@@ -198,8 +198,7 @@ TEST_CASE("Integration: executor destruction with pending tasks", "[integration]
         for (int i = 0; i < N; ++i) {
             flow.emplace([&] { hits.fetch_add(1, std::memory_order_relaxed); });
         }
-        exec.async(std::move(flow));
-        // async 自动启动；不调 wait —— 内部处理
+        (void)exec.async(std::move(flow));  // 丢弃句柄，验证 Executor 析构会等待这些任务。
     }
     // 析构函数内部 _shutdown() → wait_for_all() → join workers
     REQUIRE(hits.load() == N);
@@ -237,7 +236,7 @@ TEST_CASE("Integration: wait_for_all covers both flows and silent_async", "[inte
         flow.emplace([&] { flow_done.fetch_add(1); });
     }
 
-    env.executor.async(flow);
+    auto future = env.executor.async(flow);
 
     for (int i = 0; i < kAsyncTasks; ++i) {
         env.executor.silent_async([&] { async_done.fetch_add(1); });
@@ -245,6 +244,7 @@ TEST_CASE("Integration: wait_for_all covers both flows and silent_async", "[inte
 
     env.executor.wait_for_all();
 
+    REQUIRE(future.done());
     REQUIRE(flow_done.load() == kFlowTasks);
     REQUIRE(async_done.load() == kAsyncTasks);
 }
@@ -268,11 +268,11 @@ TEST_CASE("Integration: multiple wait_for_all calls", "[integration][wait_for_al
 }
 
 // ============================================================================
-// 第 7 节: 混合异常 + Subflow (X2)
+// 第 7 节: 混合异常 + Module (X2)
 // ============================================================================
 
-/// @test [integration][exception][subflow] X2+E9: 一个 Subflow 的异常不影响兄弟 Subflow
-TEST_CASE("Integration: exception in one Subflow does not block sibling", "[integration][exception][subflow]") {
+/// @test [integration][exception][subflow] X2+E9: 一个 Module 的异常不影响兄弟 Module
+TEST_CASE("Integration: exception in one Module does not block sibling", "[integration][exception][subflow]") {
     TestEnv env;
     std::atomic<bool> sibling_done{false};
 
@@ -291,8 +291,8 @@ TEST_CASE("Integration: exception in one Subflow does not block sibling", "[inte
     REQUIRE(sibling_done.load());
 }
 
-/// @test [integration][exception][subflow][nested] 异常在深度嵌套 Subflow 中传播
-TEST_CASE("Integration: exception in deeply nested Subflow", "[integration][exception][subflow][nested]") {
+/// @test [integration][exception][subflow][nested] 异常在深度嵌套 Module 中传播
+TEST_CASE("Integration: exception in deeply nested Module", "[integration][exception][subflow][nested]") {
     TestEnv env;
     std::atomic<bool> outer_post{false};
 
@@ -435,12 +435,12 @@ TEST_CASE("Integration: async Future used alongside Flow", "[integration][future
 // ============================================================================
 //   E3  ✓ "Integration: executor destructor joins all workers"
 //   E5  ✓ "Integration: executor destruction with pending tasks" / "pending silent_async"
-//   E9  ✓ "Integration: exception in deeply nested Subflow"
+//   E9  ✓ "Integration: exception in deeply nested Module"
 //   E11 ✓ "Integration: concurrent run of multiple Flows" / "same Flow submitted multiple times"
 //   E13 ⏸ 0 worker（API 设计问题）
 //   E14 ✓ "Integration: executor with many workers does not crash" / "100K-node chain"
-//   X2  ✓ "Integration: exception in one Subflow does not block sibling"
-//   X4  ✓ "Integration: three-level deep Subflow nesting" / "condition task routing to Subflow"
+//   X2  ✓ "Integration: exception in one Module does not block sibling"
+//   X4  ✓ "Integration: three-level deep Module nesting" / "condition task routing to Module"
 //         "Integration: Runtime cowait before successor in Flow"
 //   X5  ✓ "Integration: executor destruction with pending tasks" / "pending silent_async"
-//   F8  ✓ "Integration: three-level deep Subflow nesting" / "nested subflow with repeat counts"
+//   F8  ✓ "Integration: three-level deep Module nesting" / "nested module with repeat counts"

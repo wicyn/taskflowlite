@@ -21,7 +21,7 @@ jobs:
           - { name: debug-asan, config: Debug, sanitizer: "ASAN" }
           - { name: release, config: Release, sanitizer: "OFF" }
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
     - name: Configure
       run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
            -DTFL_BUILD_TESTS=ON -DTFL_SANITIZER=${{ matrix.sanitizer }}
@@ -35,7 +35,7 @@ jobs:
       run: ctest --test-dir build -C ${{ matrix.config }} --output-on-failure -LE perfile --no-tests=error
     - name: Upload failure logs
       if: failure()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: windows-${{ matrix.name }}
         path: |

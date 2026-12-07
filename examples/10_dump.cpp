@@ -1,14 +1,15 @@
 ﻿
 /// @file 10_dump.cpp
 /// @brief 演示任务命名 + Semaphore 资源约束 + D2 图形化导出——完整真实场景拓扑。
-///   覆盖 Basic / Branch / MultiBranch / Jump / MultiJump / Subflow / Runtime / Coroutine 全部节点类型，
+///   图中包含普通任务、分支、跳转、嵌套模块、Runtime 和 Coroutine，
 ///   以及 8 种信号量的 acquire/release 绑定，最终通过 flow.dump(ostream) 输出 D2 脚本。
 
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <iostream>
 #include <cstdint>
 
-int main() {
+static int run_example() {
 
     tfl::Flow flow;
 
@@ -103,7 +104,7 @@ int main() {
     pre_dispatch.precede(dispatch);
 
     // ================================================================
-    // Stage 4: 三条并行 Subflow（含图中图）
+    // Stage 4: 三条并行的静态模块（含嵌套图）
     // ================================================================
 
     // -- 管线 A: 3 步 Basic --
@@ -125,13 +126,13 @@ int main() {
     a_write.acquire(db_pool, 1);
     a_write.release(db_pool, 1);
 
-    // sub_a (Subflow/Graph): 整条管线执行期间占用 GPU 显存
+    // sub_a 在整个模块执行期间占用 GPU 显存
     auto sub_a = flow.emplace(std::move(pipeline_a));
     sub_a.name("pipeline_A");
     sub_a.acquire(gpu_mem, 1);
     sub_a.release(gpu_mem, 1);
 
-    // -- 管线 B: Basic → Subflow(ETL, 含 Coroutine / Runtime) → Basic --
+    // -- 管线 B: Basic → ETL 模块（含 Coroutine / Runtime）→ Basic --
     tfl::Flow etl_inner;
     auto      extract = etl_inner.emplace([] {});
     extract.name("extract");
@@ -177,7 +178,7 @@ int main() {
     b_init.precede(inner_etl);
     inner_etl.precede(b_done);
 
-    // sub_b (Subflow/Graph): 整条管线占用事务锁 + GPU 显存
+    // sub_b 在整个模块执行期间占用事务锁和 GPU 显存
     auto sub_b = flow.emplace(std::move(pipeline_b));
     sub_b.name("pipeline_B");
     sub_b.acquire(txn_lock, 1);
@@ -208,7 +209,7 @@ int main() {
     c_check.acquire(cache_lock, 1);
     c_check.release(cache_lock, 1);
 
-    // sub_c (Subflow/Graph): 整条管线占用 GPU 显存
+    // sub_c 在整个模块执行期间占用 GPU 显存
     auto sub_c = flow.emplace(std::move(pipeline_c));
     sub_c.name("pipeline_C");
     sub_c.acquire(gpu_mem, 1);
@@ -351,4 +352,8 @@ int main() {
     flow.dump(std::cout);
 
     return 0;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

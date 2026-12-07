@@ -35,7 +35,9 @@ endif()
 
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
-set(CMAKE_CXX_STANDARD 20)
+if(NOT DEFINED CMAKE_CXX_STANDARD OR CMAKE_CXX_STANDARD STREQUAL "98" OR CMAKE_CXX_STANDARD LESS 20)
+    set(CMAKE_CXX_STANDARD 20)
+endif()
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -72,6 +74,10 @@ endif()
 
 set(THREADS_PREFER_PTHREAD_FLAG ON)
 find_package(Threads REQUIRED)
+if(NOT TARGET TaskflowLite::taskflowlite)
+    include("../cmake/TflAtomic.cmake")
+    tfl_find_atomic_library(TFL_ATOMIC_LIBRARY)
+endif()
 
 # ----------------------------------------------------------------------------
 #  自动收集测试源
@@ -185,13 +191,7 @@ function(tfl_setup_test_target _tgt)
             "[tests] TaskflowLite::taskflowlite unavailable, ${_tgt} falls back to include-path mode")
         target_include_directories(${_tgt}
             PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
-        target_link_libraries(${_tgt} PRIVATE Threads::Threads)
-    endif()
-
-    # GCC/Clang 上需显式链接 libatomic 以支持 128-bit DWCAS (TaggedHead128)
-    # 注意: macOS/AppleClang 无独立 libatomic，故排除 APPLE。
-    if(NOT MSVC AND NOT APPLE)
-        target_link_libraries(${_tgt} PRIVATE atomic)
+        target_link_libraries(${_tgt} PRIVATE Threads::Threads ${TFL_ATOMIC_LIBRARY})
     endif()
 
     if(MSVC)
@@ -244,17 +244,26 @@ endforeach()
 # ============================================================================
 enable_testing()
 
+add_executable(tfl_test_memory_pool_system test_memory_pool.cpp)
+tfl_setup_test_target(tfl_test_memory_pool_system)
+target_compile_definitions(tfl_test_memory_pool_system PRIVATE TFL_ENABLE_GLOBAL_MEMORY_POOL=0)
+set_target_properties(tfl_test_memory_pool_system PROPERTIES FOLDER "Tests/Standalone")
+add_test(NAME tfl_test.memory_pool_system COMMAND tfl_test_memory_pool_system)
+set_tests_properties(tfl_test.memory_pool_system PROPERTIES TIMEOUT 30 LABELS "unit;allocation")
+
 # Compile every active core header in its own translation unit. Do not let the
 # umbrella header conceal missing includes.
-option(TFL_TEST_HEADERS "Compile active core headers independently" ON)
+option(TFL_TEST_HEADERS "Compile the public entry point and core headers independently" ON)
 if(TFL_TEST_HEADERS)
     file(GLOB _core_headers CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../taskflowlite/core/*.hpp")
+    list(APPEND _core_headers "${CMAKE_CURRENT_SOURCE_DIR}/../taskflowlite/taskflowlite.hpp")
     set(_header_sources "")
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/header_checks")
     foreach(_header IN LISTS _core_headers)
+        file(RELATIVE_PATH _include "${CMAKE_CURRENT_SOURCE_DIR}/.." "${_header}")
         get_filename_component(_name "${_header}" NAME)
         set(_source "${CMAKE_CURRENT_BINARY_DIR}/header_checks/${_name}.cpp")
-        file(CONFIGURE OUTPUT "${_source}" CONTENT "#include <taskflowlite/core/${_name}>\n" @ONLY)
+        file(CONFIGURE OUTPUT "${_source}" CONTENT "#include <${_include}>\n" @ONLY)
         list(APPEND _header_sources "${_source}")
     endforeach()
     add_library(tfl_test_headers OBJECT ${_header_sources})
@@ -280,7 +289,7 @@ foreach(_mode opt_out no_exceptions)
     set_target_properties(${_target} PROPERTIES FOLDER "Tests/Standalone")
     add_test(NAME tfl_test.${_mode} COMMAND ${_target})
     set_tests_properties(tfl_test.${_mode} PROPERTIES TIMEOUT 30 LABELS "unit;exceptions")
-    set(_terminate_cases future executor start link vector)
+    set(_terminate_cases future executor start link vector allocation_alignment)
     if(_mode STREQUAL "opt_out")
         list(APPEND _terminate_cases callable)
     endif()
@@ -297,14 +306,19 @@ endforeach()
 option(TFL_TEST_CORE_ALLOCATION_FAILURE
     "Test core allocation-failure rollback in ordinary builds" ON)
 if(TFL_TEST_CORE_ALLOCATION_FAILURE AND TFL_SANITIZER STREQUAL "OFF")
-    add_executable(tfl_test_core_allocation_failure core_allocation_failure.cpp)
-    tfl_setup_test_target(tfl_test_core_allocation_failure NO_CATCH)
-    target_compile_definitions(tfl_test_core_allocation_failure PRIVATE TFL_ENABLE_TASK_POOL=0)
-    set_target_properties(tfl_test_core_allocation_failure PROPERTIES FOLDER "Tests/Standalone")
-    foreach(_case completed_dependency link_alloc payload_replace deferred executor runtime group)
+    foreach(_target tfl_test_core_allocation_failure tfl_test_pool_allocation_failure)
+        add_executable(${_target} core_allocation_failure.cpp)
+        tfl_setup_test_target(${_target} NO_CATCH)
+        set_target_properties(${_target} PROPERTIES FOLDER "Tests/Standalone")
+    endforeach()
+    # Submission failures must reach system new even after a Work block has been warmed.
+    target_compile_definitions(tfl_test_core_allocation_failure PRIVATE TFL_ENABLE_GLOBAL_MEMORY_POOL=0)
+    foreach(_case completed_dependency link_alloc payload_construction deferred executor runtime group)
         add_test(NAME tfl_test.core_allocation.${_case} COMMAND tfl_test_core_allocation_failure ${_case})
         set_tests_properties(tfl_test.core_allocation.${_case} PROPERTIES TIMEOUT 15 LABELS "unit;allocation")
     endforeach()
+    add_test(NAME tfl_test.core_allocation.pool COMMAND tfl_test_pool_allocation_failure pool)
+    set_tests_properties(tfl_test.core_allocation.pool PROPERTIES TIMEOUT 15 LABELS "unit;allocation")
 endif()
 
 # 独立 main 的回归程序不匹配 test_*.cpp，必须显式构建和注册。
@@ -315,7 +329,7 @@ set_tests_properties(tfl_test.topology_header PROPERTIES TIMEOUT 30 LABELS "unit
 
 add_executable(tfl_test_async_task_allocation_failure async_task_allocation_failure.cpp)
 tfl_setup_test_target(tfl_test_async_task_allocation_failure NO_CATCH)
-target_compile_definitions(tfl_test_async_task_allocation_failure PRIVATE TFL_ENABLE_TASK_POOL=0)
+target_compile_definitions(tfl_test_async_task_allocation_failure PRIVATE TFL_ENABLE_GLOBAL_MEMORY_POOL=0)
 if(NOT TFL_SANITIZER STREQUAL "OFF")
     target_compile_definitions(tfl_test_async_task_allocation_failure PRIVATE TFL_SKIP_ALLOCATION_FAILURE=1)
 endif()
@@ -364,14 +378,14 @@ add_custom_target(run_all_tests
             -C $<CONFIG>
             -L unit -LE perfile
     WORKING_DIRECTORY ${PROJECT_BINARY_DIR}
-    DEPENDS TaskflowLiteTest tfl_test_topology_header tfl_test_async_task_allocation_failure tfl_test_opt_out tfl_test_no_exceptions
+    DEPENDS TaskflowLiteTest tfl_test_topology_header tfl_test_async_task_allocation_failure tfl_test_memory_pool_system tfl_test_opt_out tfl_test_no_exceptions
     USES_TERMINAL
     VERBATIM
     COMMENT "Running all TaskflowLite unit tests..."
 )
 set_target_properties(run_all_tests PROPERTIES FOLDER "Run")
 if(TARGET tfl_test_core_allocation_failure)
-    add_dependencies(run_all_tests tfl_test_core_allocation_failure)
+    add_dependencies(run_all_tests tfl_test_core_allocation_failure tfl_test_pool_allocation_failure)
 endif()
 if(TARGET tfl_test_headers)
     add_dependencies(run_all_tests tfl_test_headers tfl_test_headers_no_exceptions)

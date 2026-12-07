@@ -8,10 +8,10 @@
 ///   - Executor::async(Flow, num)                 固定次数循环
 ///   - Executor::async(Flow, num, callback)       固定次数 + 回调
 ///   - Executor::async(Flow, predicate)           谓词驱动循环
-///   - env.executor.defer_async(callable, args...)        独立异步任务
+///   - Executor::defer_async(callable)          创建待启动任务
 ///   - AsyncTask::start / AsyncTask::wait         独立任务提交与等待
-///   - Executor::silent_async                           即发即忘
-///   - Executor::async(single)                    返回 Future
+///   - Executor::silent_async(callable)         即发即忘
+///   - Executor::async(callable)                返回 AsyncFuture<R>
 ///   - Executor::wait_for_all                     全局等待
 
 #include "test_common.hpp"
@@ -151,9 +151,8 @@ TEST_CASE("Executor: async(flow, predicate) predicate loop", "[executor][async][
 
     flow.emplace([&] { count.fetch_add(1); });
 
-    int runs = 0;
-    env.executor.async(flow, [&runs]() mutable noexcept {
-        return runs++ >= 4;  // 执行 4 轮后停止
+    env.executor.async(flow, [](std::uint64_t iteration) noexcept {
+        return iteration >= 4;  // 执行 4 轮后停止
     }).wait();
 
     REQUIRE(count.load() == 4);
@@ -163,7 +162,7 @@ TEST_CASE("Executor: async(flow, predicate) predicate loop", "[executor][async][
 // SECTION 3: Executor::defer_async(bound_callable) + start —— 独立任务
 // ============================================================================
 
-/// @test [executor][async] AsyncTask<>(基本任务) + start 提交执行。
+/// @test [executor][async] AsyncTask<void> 启动基本任务。
 TEST_CASE("Executor: AsyncTask single basic task", "[executor][async][standalone]") {
     TestEnv env;
     std::atomic<int> v{0};
@@ -174,7 +173,7 @@ TEST_CASE("Executor: AsyncTask single basic task", "[executor][async][standalone
     REQUIRE(v.load() == 42);
 }
 
-/// @test [executor][async] Executor::defer_async(bound_callable) 参数转发 + start。
+/// @test [executor][async] Executor::defer_async 接受已绑定参数的 callable。
 TEST_CASE("Executor: AsyncTask single task with arguments", "[executor][async][standalone][args]") {
     TestEnv env;
     int v = 0;
@@ -211,8 +210,8 @@ TEST_CASE("Executor: silent_async returns no handle", "[executor][silent_async]"
     REQUIRE(n.load() == 16);
 }
 
-/// @test [executor][async] async 返回 future，可获取结果。
-TEST_CASE("Executor: async returns future<int>", "[executor][async]") {
+/// @test [executor][async] async 返回 AsyncFuture<int>，可获取结果。
+TEST_CASE("Executor: async returns AsyncFuture<int>", "[executor][async]") {
     TestEnv env;
 
     auto fut = env.executor.async([] { return 21 * 2; });

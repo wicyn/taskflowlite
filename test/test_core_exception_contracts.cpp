@@ -1,5 +1,5 @@
 /// @file test_core_exception_contracts.cpp
-/// @brief 验证任务对象替换失败、异步结果构造失败及谓词重载的异常传播。
+/// @brief 验证任务对象构造失败、异步结果构造失败及谓词重载的异常传播。
 #include "test_common.hpp"
 #include <atomic>
 #include <stdexcept>
@@ -33,29 +33,25 @@ struct Replacement {
 };
 } // namespace
 
-TEST_CASE("Task: failed object replacement resets callable and preserves graph", "[task][exception][core-regression]") {
+TEST_CASE("Task: failed object construction preserves existing nodes and edges", "[task][exception][core-regression]") {
     tfl::Executor executor(2);
-    tfl::Flow     flow;
-    int           calls = 0;
-    auto          task = flow.emplace([&] { ++calls; });
-    auto          next = flow.emplace([&] { ++calls; });
-    task.precede(next);
+    tfl::Flow flow;
+    int calls = 0;
+    auto first = flow.emplace([&] { ++calls; });
+    auto next = flow.emplace([&] { ++calls; });
+    first.precede(next);
 
-    // 替换失败时抛出异常并重置 callable，图连接保持不变。
-    REQUIRE_THROWS_AS(task.work_object<Replacement>(true), std::runtime_error);
-    REQUIRE(task.num_successors() == 1);
+    REQUIRE_THROWS_AS(flow.emplace_object<Replacement>(true), std::runtime_error);
+    REQUIRE(flow.size() == 2);
+    REQUIRE(first.num_successors() == 1);
     REQUIRE(next.num_predecessors() == 1);
     REQUIRE(calls == 0);
 
-    // 重置后重新原地构造不可复制、不可移动的 callable。
-    REQUIRE_NOTHROW(task.work_object<Replacement>(false));
-    REQUIRE(task.type() == tfl::TaskType::Basic);
-    REQUIRE(task.num_successors() == 1);
-    REQUIRE(next.num_predecessors() == 1);
-
-    // Replacement 不增加 calls，只有后继任务增加一次。
+    auto object = flow.emplace_object<Replacement>(false);
+    REQUIRE(object.type() == tfl::TaskType::Basic);
+    next.precede(object);
     executor.corun(flow);
-    REQUIRE(calls == 1);
+    REQUIRE(calls == 2);
 }
 
 TEST_CASE("Async result: throwing default constructor propagates without submitting", "[async][exception][core-regression]") {

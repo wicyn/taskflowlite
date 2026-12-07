@@ -1,4 +1,6 @@
 # 从入口头文件读取版本；主项目和独立文档构建共用。
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_LIST_DIR}/../taskflowlite/taskflowlite.hpp")
 file(READ "${CMAKE_CURRENT_LIST_DIR}/../taskflowlite/taskflowlite.hpp" _tfl_version_header)
 foreach(_part MAJOR MINOR PATCH)
     string(REGEX MATCH "#define[ \t]+TASKFLOWLITE_VERSION_${_part}[ \t]+([0-9]+)"

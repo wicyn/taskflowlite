@@ -159,15 +159,17 @@ TEST_CASE("Exception: local catch allows successors to run", "[exception][local-
     tfl::Flow flow;
     std::atomic<bool> next_ran{ false };
 
-    auto bad = flow.emplace([] {
+    std::atomic<bool> caught{false};
+    auto bad = flow.emplace([&] {
         try { throw std::runtime_error("handled"); }
-        catch (const std::runtime_error&) {}
+        catch (const std::runtime_error&) { caught.store(true); }
     });
     auto next = flow.emplace([&] { next_ran.store(true); });
     bad.precede(next);
 
-    REQUIRE_NOTHROW(exec.async(flow).wait());
-    REQUIRE(next_ran.load()); 
+    REQUIRE_NOTHROW(exec.async(flow).get());
+    REQUIRE(caught.load());
+    REQUIRE(next_ran.load());
 }
 
 // ============================================================================

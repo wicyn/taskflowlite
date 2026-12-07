@@ -5,7 +5,7 @@
 ///   - Flow::emplace(Gh)                       挂载子图（默认 1 次）
 ///   - Flow::emplace(Gh, num)                  固定次数循环 num 次
 ///   - Flow::emplace(Gh, predicate)            谓词驱动循环
-///   - Subgraph 右值（移动）/ 子图左值（reference_wrapper）
+///   - Subgraph 右值（移动）/ 子图左值（借用）
 ///
 /// 关键不变式：
 ///   1. 子图作为单个节点参与父图依赖；
@@ -22,7 +22,7 @@ using tfl_test::TestEnv;
 // ============================================================================
 
 /// @test [subflow][basic] 子图作为单个节点嵌入父图，执行一次。
-TEST_CASE("Subflow: basic nesting execution", "[subflow][basic]") {
+TEST_CASE("Module: basic nesting execution", "[subflow][basic]") {
     TestEnv env;
     std::atomic<int> outer_count{0};
     std::atomic<int> inner_count{0};
@@ -49,7 +49,7 @@ TEST_CASE("Subflow: basic nesting execution", "[subflow][basic]") {
 // ============================================================================
 
 /// @test [subflow][repeat] emplace(sub, N) 使子图执行 N 次。
-TEST_CASE("Subflow: fixed-count loop", "[subflow][repeat]") {
+TEST_CASE("Module: fixed-count loop", "[subflow][repeat]") {
     TestEnv env;
     std::atomic<int> hits{0};
     constexpr int LOOPS = 4;
@@ -70,7 +70,7 @@ TEST_CASE("Subflow: fixed-count loop", "[subflow][repeat]") {
 
 /// @test [subflow][predicate] 谓词返回 true 时循环停止。
 /// @details 谓词在每轮执行前调用；返回 true 表示停止，不启动本轮。
-TEST_CASE("Subflow: predicate-driven loop", "[subflow][predicate]") {
+TEST_CASE("Module: predicate-driven loop", "[subflow][predicate]") {
     TestEnv env;
     std::atomic<int> hits{0};
     constexpr int TARGET = 6;
@@ -79,9 +79,8 @@ TEST_CASE("Subflow: predicate-driven loop", "[subflow][predicate]") {
     inner.emplace([&] { hits.fetch_add(1); });
 
     tfl::Flow main_flow;
-    int loops = 0;
-    main_flow.emplace(std::move(inner), [&loops]() mutable noexcept {
-        return loops++ >= TARGET;  // 返回 true 表示 TARGET 次迭代后停止
+    main_flow.emplace(std::move(inner), [](std::uint64_t iteration) noexcept {
+        return iteration >= TARGET;  // 返回 true 表示 TARGET 次迭代后停止
     });
 
     env.executor.async(main_flow).wait();
@@ -93,7 +92,7 @@ TEST_CASE("Subflow: predicate-driven loop", "[subflow][predicate]") {
 // ============================================================================
 
 /// @test [subflow][capture] 父图和子图通过 lambda 捕获共享外部原子状态。
-TEST_CASE("Subflow: parent and subgraph share external atomic", "[subflow][capture]") {
+TEST_CASE("Module: parent and subgraph share external atomic", "[subflow][capture]") {
     TestEnv env;
     std::atomic<int> shared{0};
 
@@ -113,11 +112,11 @@ TEST_CASE("Subflow: parent and subgraph share external atomic", "[subflow][captu
 }
 
 // ============================================================================
-// SECTION 5: 子图左值（reference_wrapper）
+// SECTION 5: 子图左值（借用）
 // ============================================================================
 
-/// @test [subflow][lvalue] 以左值传入子图 → reference_wrapper，子图生命周期由外部管理。
-TEST_CASE("Subflow: lvalue mounting", "[subflow][lvalue]") {
+/// @test [subflow][lvalue] 以左值传入子图时，调用方保证它存活至执行结束。
+TEST_CASE("Module: lvalue mounting", "[subflow][lvalue]") {
     TestEnv env;
     std::atomic<int> hits{0};
 

@@ -4,8 +4,8 @@
 /// 覆盖的接口：
 ///   - Flow()                              默认构造函数
 ///   - Flow::name(string) / Flow::name()   名称 setter / getter
-///   - Flow::emplace(std::bind_front(callable, args...))    单任务插入（分发到 Basic/Branch/Jump/Runtime/Subflow）
-///   - Flow::emplace(Ts&&...)              批量插入（无参数闭包）
+///   - Flow::emplace(std::bind_front(callable, args...))    单任务插入（按 callable 的签名分发）
+///   - Flow::emplace(Ts&&...)              批量插入任务
 ///   - Flow::emplace(Packs&&...)           批量插入（带 tfl::pack 参数）
 ///   - Flow::size / Flow::empty / Flow::clear
 ///   - Flow::dump                          D2 文本可视化导出
@@ -61,7 +61,7 @@ TEST_CASE("Flow: clear resets graph to empty", "[flow][basic][lifecycle]") {
 }
 
 // ============================================================================
-// SECTION 2: 单任务 emplace —— 参数转发与 std::ref 语义
+// SECTION 2: 单任务 emplace —— 绑定参数与 std::ref
 // ============================================================================
 
 /// @test [flow][emplace] 插入单个 lambda 后 size++ 且节点状态有效。
@@ -81,7 +81,7 @@ TEST_CASE("Flow: single task emplace", "[flow][emplace][basic]") {
 ///   1. 左值参数衰减复制（修改不影响外部）；
 ///   2. `std::ref(x)` 通过真正的引用写回（修改影响外部）；
 ///   3. 多个混合参数均正确转发。
-TEST_CASE("Flow: emplace argument forwarding semantics", "[flow][emplace][forwarding]") {
+TEST_CASE("Flow: emplace accepts callables with bound arguments", "[flow][emplace][forwarding]") {
     TestEnv env;
 
     /// @section decay-copy-lvalue-mutation-isolated —— 衰减复制：左值修改与外部隔离
@@ -153,23 +153,22 @@ TEST_CASE("Flow: batch insert parameterless closures", "[flow][emplace][batch]")
     REQUIRE(t3.num_predecessors() == 1);
 }
 
-/// @test [flow][emplace][batch] 使用 tfl::pack 批量插入带参数的任务。
-/// @details `tfl::pack{std::bind_front(callable, args...)}` 解决 std::tuple CTAD 歧义，
-///          自动衰减函数名并支持 std::ref；推荐用于带参数的批量插入。
-TEST_CASE("Flow: batch insert tfl::pack tasks with args", "[flow][emplace][batch][pack]") {
+/// @test [flow][emplace][batch] 每个 pack 展开为一次 emplace，绑定器保存值或引用。
+TEST_CASE("Flow: batch insert packs containing bound callables", "[flow][emplace][batch][pack]") {
     TestEnv env;
     tfl::Flow flow;
 
-    int a = 0, b = 0;
+    int source = 7;
+    int result = 0;
     auto [t1, t2] = flow.emplace(
-        tfl::pack{std::bind_front([](int x) { (void)x; }, 100)},
-        tfl::pack{std::bind_front([](int& r) { r = 42; }, std::ref(b))}
+        tfl::pack{std::bind_front([&result](int value) { result = value; }, source)},
+        tfl::pack{std::bind_front([](int& value) { value += 35; }, std::ref(result))}
     );
     t1.precede(t2);
+    source = 99;
 
-    env.executor.async(flow).wait();
-    REQUIRE(a == 0);   // t1 修改了副本
-    REQUIRE(b == 42);  // t2 通过引用写回
+    env.executor.async(flow).get();
+    REQUIRE(result == 42);
 }
 
 // ============================================================================

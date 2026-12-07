@@ -1,8 +1,9 @@
 /// @brief Current APIs, separate from the Taskflow comparison suite.
+#include "../tools/run_program.hpp"
 #include <taskflowlite/taskflowlite.hpp>
 #include "bench_common.hpp"
 
-int main(int argc, char** argv) {
+static int run_benchmarks(int argc, char** argv) {
     const int args = parse_benchmark_args(argc, argv);
     if (args != 0) return args > 0 ? 0 : 2;
     const int runs = bench_runs(10'000);
@@ -62,6 +63,21 @@ int main(int argc, char** argv) {
         }).get();
     }
     verify(runs * 2);
+    tfl::Flow second;
+    second.emplace([] { add_one(); });
+    g_counter = 0;
+    {
+        Timer timer("Coro::run | two graphs | 34 sources");
+        executor.async([&](tfl::Coro& coro) -> tfl::CoroTask<> {
+            auto graphs = coro.run(graph, second);
+            for (int i = 0; i < runs; ++i) co_await graphs;
+        }).get();
+    }
+    verify(runs * 34);
     executor.wait_for_all();
     return g_failures == 0 && executor.num_topologies() == 0 ? 0 : 1;
+}
+
+int main(int argc, char** argv) {
+    return tfl_tools::run_program(run_benchmarks, argc, argv);
 }

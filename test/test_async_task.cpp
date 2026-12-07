@@ -238,7 +238,7 @@ TEST_CASE("AsyncTask: deferred graph overloads", "[async][module]") {
     tfl::Flow flow;
     (void)flow.emplace([&] { ++count; });
     auto callback = [&] { ++callbacks; };
-    auto predicate = [&] { return count == 3; };
+    auto predicate = [](std::uint64_t iteration) { return iteration == 3; };
     tfl::AsyncTask<void> task;
     switch (mode) {
     case 0: task = env.executor.defer_async(flow); break;
@@ -247,6 +247,7 @@ TEST_CASE("AsyncTask: deferred graph overloads", "[async][module]") {
     case 3: task = env.executor.defer_async(flow, 3ULL, callback); break;
     case 4: task = env.executor.defer_async(flow, predicate); break;
     case 5: task = env.executor.defer_async(flow, predicate, callback); break;
+    default: FAIL("Unknown generated case");
     }
     REQUIRE_FALSE(task.running());
     REQUIRE_FALSE(task.done());

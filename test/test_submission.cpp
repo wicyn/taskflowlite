@@ -9,9 +9,9 @@ namespace {
 
 template <typename Submitter, std::integral I>
 void submit_graph(Submitter& submitter, tfl::Flow& flow, int mode,
-                  I num, int& count, int& callbacks) {
+                  I num, int& callbacks) {
     auto callback = [&] { ++callbacks; };
-    auto predicate = [&, num] { return count == static_cast<int>(num); };
+    auto predicate = [num](std::uint64_t iteration) { return iteration == static_cast<std::uint64_t>(num); };
     auto predecessor = submitter.async([] {});
     switch (mode) {
     case 0: (void)submitter.async(flow, predecessor); break;
@@ -26,6 +26,7 @@ void submit_graph(Submitter& submitter, tfl::Flow& flow, int mode,
     case 9: submitter.silent_async(flow, num, callback); break;
     case 10: submitter.silent_async(flow, predicate); break;
     case 11: submitter.silent_async(flow, predicate, callback); break;
+    default: throw std::logic_error("Unknown graph overload");
     }
 }
 
@@ -42,16 +43,16 @@ TEMPLATE_TEST_CASE("Submission: graph overloads with integral counts callbacks a
     tfl::Flow flow;
     (void)flow.emplace([&] { ++count; });
     if (context == 0) {
-        submit_graph(env.executor, flow, mode, num, count, callbacks);
+        submit_graph(env.executor, flow, mode, num, callbacks);
         env.executor.wait_for_all();
     } else {
         env.executor.async([&](tfl::Runtime& rt) {
             if (context == 1) {
-                submit_graph(rt, flow, mode, num, count, callbacks);
+                submit_graph(rt, flow, mode, num, callbacks);
                 rt.cowait();
             } else {
                 tfl::TaskGroup group(rt);
-                submit_graph(group, flow, mode, num, count, callbacks);
+                submit_graph(group, flow, mode, num, callbacks);
                 group.cowait();
             }
         }).get();

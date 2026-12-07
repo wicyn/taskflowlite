@@ -1,4 +1,5 @@
 /// @brief External completion tokens and cancellation of a suspended coroutine.
+#include "../tools/run_program.hpp"
 #include <taskflowlite/taskflowlite.hpp>
 #include <future>
 #include <iostream>
@@ -15,7 +16,7 @@ struct Completion {
     void await_resume() const noexcept {}
 };
 
-int main() {
+static int run_example() {
     std::promise<tfl::CoroToken> registered;
     auto notification = registered.get_future();
     tfl::Executor executor(1);
@@ -34,4 +35,8 @@ int main() {
     const bool expired = !token.resume() && token.stop_requested();
     std::cout << "Other work: " << other << ", stop observed: " << stopped << '\n';
     return other == 42 && requested && observed && resumed && stopped && expired ? 0 : 1;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

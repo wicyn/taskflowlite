@@ -1,14 +1,19 @@
 /// @file core_allocation_failure.cpp
 /// @brief Allocation failure regressions, isolated from Catch2 and sanitizers.
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <new>
+#include <thread>
 
 namespace {
 thread_local int fail_after = -1;
+thread_local int* allocation_balance = nullptr;
+thread_local std::atomic<int>* failure_phase = nullptr;
+thread_local bool failed_aligned = false;
 struct ThrowOnCopy {
     ThrowOnCopy() = default;
     ThrowOnCopy(const ThrowOnCopy&) { throw std::runtime_error("replacement construction"); }
@@ -17,6 +22,66 @@ struct ThrowOnCopy {
 
 void check(bool value) {
     if (!value) std::exit(1);
+}
+
+void await_concurrent_allocation(bool aligned) noexcept {
+    failed_aligned = aligned;
+    failure_phase->store(1, std::memory_order_release);
+    failure_phase->notify_one();
+    failure_phase->wait(1, std::memory_order_acquire);
+}
+
+void pool_allocation_failure() {
+    int balance = 0;
+    allocation_balance = &balance;
+    using Pool = tfl::MemoryPool<tfl::PowerOfTwoSizeClass<16, 64>, 4, 64>;
+    for (std::size_t i = 0; i < Pool::class_count; ++i) {
+        fail_after = static_cast<int>(i);
+        try {
+            Pool pool;
+            check(false);
+        } catch (const std::bad_alloc&) {
+            check(balance == 0);  // Each previously constructed size class released its slab.
+        }
+    }
+    {
+        tfl::BlockPool<1> pool(17, 1);
+        auto* first = static_cast<unsigned char*>(pool.allocate());
+        *first = 42;
+        fail_after = 0;
+        try { (void)pool.allocate(); check(false); }
+        catch (const std::bad_alloc&) { check(*first == 42 && balance == 1); }
+        pool.deallocate(first);
+        for (int i = 0; i < 16; ++i) {
+            void* reused = pool.allocate();
+            check(reused == first && balance == 1);
+            pool.deallocate(reused);
+        }
+    }
+    check(balance == 0);
+    allocation_balance = nullptr;
+
+    std::atomic<int> phase{0};
+    for (const auto align : {tfl::SystemAllocator::alignment, tfl::SystemAllocator::alignment * 2}) {
+        tfl::BlockPool<1> pool(32, 1, align);
+        void* held = pool.allocate();
+        phase.store(0, std::memory_order_relaxed);
+        std::jthread worker{[&] {
+            phase.wait(0, std::memory_order_acquire);
+            tfl::BlockPool<1>::deallocate(held);
+            phase.store(2, std::memory_order_release);
+            phase.notify_one();
+        }};
+        failure_phase = &phase;
+        fail_after = 0;
+        // The slow path rechecks the return list after its slab allocation fails.
+        void* reused = pool.allocate();
+        check(reused == held);
+        pool.deallocate(reused);
+        failure_phase = nullptr;
+        check(phase.load(std::memory_order_acquire) == 2);
+        check(failed_aligned == (align > tfl::SystemAllocator::alignment));
+    }
 }
 
 void submission_sweep(int scope) {
@@ -89,20 +154,43 @@ void submission_sweep(int scope) {
 // This target is never linked into Catch2 or an ASan binary. Only the submitting
 // thread is faulted; worker allocations are unaffected.
 void* operator new(std::size_t size) {
-    if (fail_after == 0) { fail_after = -1; throw std::bad_alloc{}; }
+    if (fail_after == 0) {
+        fail_after = -1;
+        if (failure_phase) await_concurrent_allocation(false);
+        throw std::bad_alloc{};
+    }
     if (fail_after > 0) --fail_after;
-    if (void* value = std::malloc(size ? size : 1)) return value;
+    if (void* value = std::malloc(size ? size : 1)) {
+        if (allocation_balance) ++*allocation_balance;
+        return value;
+    }
     throw std::bad_alloc{};
 }
 void* operator new[](std::size_t size) { return ::operator new(size); }
-void operator delete(void* value) noexcept { std::free(value); }
-void operator delete[](void* value) noexcept { std::free(value); }
-void operator delete(void* value, std::size_t) noexcept { std::free(value); }
-void operator delete[](void* value, std::size_t) noexcept { std::free(value); }
+void* operator new(std::size_t size, std::align_val_t align, const std::nothrow_t&) noexcept {
+    if (failure_phase && fail_after == 0) {
+        fail_after = -1;
+        await_concurrent_allocation(true);
+        return nullptr;
+    }
+    try { return ::operator new(size, align); }
+    catch (...) { return nullptr; }
+}
+void operator delete(void* value) noexcept {
+    if (allocation_balance && value) --*allocation_balance;
+    std::free(value);
+}
+void operator delete[](void* value) noexcept { ::operator delete(value); }
+void operator delete(void* value, std::size_t) noexcept { ::operator delete(value); }
+void operator delete[](void* value, std::size_t) noexcept { ::operator delete(value); }
 
-int main(int argc, char** argv) {
+static int run_failure_test(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc != 2) return 2;
+    if (std::strcmp(argv[1], "pool") == 0) {
+        pool_allocation_failure();
+        return 0;
+    }
     for (int scope = 0; scope < 4; ++scope) {
         const char* cases[] = {"deferred", "executor", "runtime", "group"};
         if (std::strcmp(argv[1], cases[scope]) == 0) {
@@ -110,22 +198,26 @@ int main(int argc, char** argv) {
             return 0;
         }
     }
-    if (std::strcmp(argv[1], "payload_replace") == 0) {
+    if (std::strcmp(argv[1], "payload_construction") == 0) {
         tfl::Flow flow;
-        auto token = std::make_shared<int>(42);
-        auto task = flow.emplace([token] {});
-        std::weak_ptr<int> old_callable = token;
-        token.reset();
-        ThrowOnCopy replacement;
-        bool caught = false;
-        try { task.work(replacement); } catch (const std::runtime_error&) { caught = true; }
-        const bool released = old_callable.expired();
-        std::printf("caught=%d old_callable_released=%d\n", caught, released);
-        // Restore a valid payload before any graph execution.
-        task.work([] {});
         tfl::Executor executor(1);
-        executor.corun(flow);
-        return caught && released ? 0 : 1;
+        auto owner = std::make_shared<int>(0);
+        std::weak_ptr<int> capture = owner;
+        auto first = flow.emplace([owner] { ++*owner; });
+        first.precede(flow.placeholder());
+        owner.reset();
+        ThrowOnCopy callable;
+        try { (void)flow.emplace(callable); }
+        catch (const std::runtime_error&) {
+            check(flow.size() == 2 && first.num_successors() == 1);
+            executor.corun(flow);
+            auto value = capture.lock();
+            check(value && *value == 1);
+            value.reset();
+            flow.clear();
+            return capture.expired() ? 0 : 1;
+        }
+        return 1;
     }
 
     tfl::Executor executor(2);
@@ -163,4 +255,8 @@ int main(int argc, char** argv) {
         return executor.num_topologies() == 0 ? 0 : 1;
     }
     return 2;
+}
+
+int main(int argc, char** argv) {
+    return tfl_tools::run_program(run_failure_test, argc, argv);
 }

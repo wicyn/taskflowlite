@@ -1,6 +1,6 @@
 # 异步任务依赖与提交失败
 
-本文对应 TaskflowLite 3.3.0。`Executor::async`、`Runtime::async`、`TaskGroup::async`、
+`Executor::async`、`Runtime::async`、`TaskGroup::async`、
 `AsyncTask::start` 和 `Coro::fork` 共用动态完成依赖协议。
 
 ## 依赖是完成顺序
@@ -19,11 +19,11 @@ int result = second.get();
 - 重复依赖按传入次数登记，不承诺去重；完成后继只执行一次。
 - 依赖可跨 Executor；后继始终交给后继所属 Executor 调度。
 - 提交期间不得并发重置或移动正在使用的句柄；执行器必须活到提交和执行结束。
-- Coro 的 AsyncTask 依赖须先转为 `AsyncFuture<R>`，见[协程兼容说明](coroutines.md)。
+- `Coro::fork` 可直接接受已启动或已完成的 `AsyncTask<R>`，在 `co_await` 提交时校验依赖。见[协程指南](coroutines.md)。
 
 ## 生命周期：当前实现不保留前驱表
 
-3.3.0 的异步 Work 只保存**非拥有的动态后继边**，不再保存前驱强引用。
+异步 Work 的边表保存**非拥有的动态后继边**。
 提交期间由调用方句柄保护前驱；尚未完成的前驱由自身执行引用保护。依赖登记完成后，
 调用方可以释放自己的前驱句柄，执行顺序仍有效。
 
@@ -45,9 +45,7 @@ Future 的值结果以 `const R&` 返回，引用有效期依赖底层 Work；�
 3. 分配失败时，先释放失败前驱的锁，再撤销已登记边；对已发布完成的前驱等待通知归还计数。
 4. 撤销完成后，提交方恢复计数和执行引用；延迟任务保持 Idle，可修复后重新 `start()`。
 
-这适用于依赖登记失败，不代表任意 API 都有强异常保证。例如 `Task::work/work_object`
-替换时先销毁旧 callable；新对象构造失败后，必须重新绑定有效 callable 才能执行或导出该节点。
-图的节点身份和连接保持不变。
+单个 `emplace` 或 `emplace_object` 构造失败时，已存在的节点和边仍可运行。批量构图按参数顺序逐个插入，已成功插入的节点保留。
 
 普通构建默认启用独立分配失败测试；Sanitizer 构建跳过全局分配器替换。
 见[测试指南](../test/README.md)中的 `TFL_TEST_CORE_ALLOCATION_FAILURE`。

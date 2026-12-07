@@ -23,7 +23,7 @@ TaskflowLite（简称 tfl）是一个轻量级、仅头文件的 C++20 任务并
 
 ## 特性
 
-- **任务图**：构建 DAG，管理任务依赖，支持占位节点和任务重绑定。
+- **任务图**：构建 DAG，管理任务依赖，支持占位节点、模块复用和有状态对象任务。
 - **异步任务**：即时提交、延迟启动、依赖编排与共享结果。
 - **对象任务**：`TaskObject<T>` / `AsyncTaskObject<R, T>` 原地构造业务对象，通过 `object()` 访问状态，支持不可复制、不可移动类型。
 - **协程**：`CoroTask<R>`、顺序子协程、fork/join 和外部完成令牌。
@@ -37,6 +37,7 @@ TaskflowLite（简称 tfl）是一个轻量级、仅头文件的 C++20 任务并
 
 - C++20 编译器与标准库，支持协程、`std::format` 和原子等待等 C++20 功能。
 - 使用 GCC 时需要 GCC 13 及以上版本的配套 libstdc++；Clang / MSVC 需要具备相应功能的标准库。
+- 目标平台为 64 位。各编译器对公共头文件、协程和对象模块重载的验证范围见 [Core 兼容性记录](documentation/core-review.md)。
 - CMake 3.21 或更高版本（使用 CMake 时）。
 
 核心库不依赖第三方运行时库。测试使用 Catch2，性能对比使用 Taskflow，生成 API 文档需要 Doxygen；这些依赖仅在启用相应构建选项时使用。D2 仅用于将导出的图文本渲染为图片。
@@ -141,7 +142,7 @@ cmake --build build --config Release --parallel 4
 
 ### 直接使用头文件
 
-将仓库中的 `taskflowlite/` 目录复制到项目的头文件目录，然后包含 `<taskflowlite/taskflowlite.hpp>`。需要自行启用 C++20 并配置线程及平台链接依赖；CMake 集成会自动处理这些设置。
+将仓库中的 `taskflowlite/` 目录复制到项目的头文件目录，然后包含 `<taskflowlite/taskflowlite.hpp>`。需要自行使用 64 位目标并启用 C++20 并配置线程及平台链接依赖；CMake 集成会自动处理这些设置。
 
 ## 核心概念
 
@@ -228,6 +229,7 @@ int result = answer.get();  // 42
 | `co_await coro.call(callable)` | 顺序执行子协程，取得其结果或异常；父子共享当前任务上下文 |
 | `co_await coro.fork(callable, deps...)` | 子任务已提交，取得 `AsyncFuture<R>`；此时不保证子任务已完成 |
 | `co_await coro.silent_fork(callable)` | 子任务已提交，不返回 Future |
+| `co_await coro.run(left, right)` | 等待这些互不重叠的图完成，传播局部异常。操作借用左值图，拥有右值图 |
 | `co_await coro.join()` | 已派生子任务完成，并重抛当前作用域归档的异常；子 Future 的结果与异常仍通过其 `get()` 读取 |
 | `co_await operation` | 等待符合 `CoroOperation` 协议的外部操作；完成源通过 `CoroToken::resume()` 请求恢复 |
 
@@ -235,7 +237,7 @@ int result = answer.get();  // 42
 
 在协程中先 `join()` 再读取尚未完成的子任务结果；直接调用 Future 的 `wait()/get()` 会阻塞当前 Worker。派生任务若借用协程局部变量，须在这些变量销毁前显式 `join()`。同一协程可能在不同 Worker 上恢复，不要跨挂起点保存 Worker 引用或绑定 Worker 的 TaskGroup。
 
-当前 `coro.fork()` 接收延迟任务依赖时，需要先将 `AsyncTask<R>` 转为 `AsyncFuture<R>`。外部操作的注册、取消和回调寿命也须遵守恢复协议，详见[协程指南](documentation/coroutines.md)。
+已启动的 `AsyncTask` 和 `AsyncFuture` 可直接作为 `fork` 的依赖。外部回调的注册、取消与寿命见[协程指南](documentation/coroutines.md)。
 
 完整示例：[图节点与 call](examples/40_coroutine.cpp) · [fork 依赖与 join](examples/41_coroutine_fork.cpp) · [外部恢复与停止](examples/42_coroutine_external.cpp)。
 
@@ -247,14 +249,14 @@ tfl::Flow flow;
 (void)flow.emplace([&count] { ++count; });
 
 executor.async(flow, 5ULL).get();  // count == 5
-executor.async(flow, [&count]() noexcept {
-    return count >= 10;
+executor.async(flow, [](std::uint64_t iteration) noexcept {
+    return iteration == 5;
 }).get();                        // count == 10
 ```
 
-次数参数指定执行轮数；终止谓词在每轮执行前检查，返回 `true` 时停止。
+每次提交的索引从 0 开始。终止谓词在执行该轮之前调用，返回 `true` 时停止。无参 `void()` 回调用于图完成通知。
 
-只需同步执行并等待时，可使用 `executor.corun(flow)`；在 Worker 内会协作推进任务。见 [corun 示例](examples/36_corun.cpp)。
+只需同步执行并等待时，可使用 `executor.corun(flow)` 或 `executor.corun(left, right)`，同批图及其模块须互不重叠；在 Worker 内会协作推进任务。见 [corun 示例](examples/36_corun.cpp)。
 
 ### 运行时任务组
 
@@ -403,9 +405,9 @@ task.get();
 | 依赖与资源寿命 | 动态完成依赖不保留前驱对象或结果；后继需要访问时，应按值捕获对应 Future / AsyncTask 句柄。 |
 | 工作线程内等待 | 使用 `Runtime`、`SubFlow`、`TaskGroup` 的协作等待或 `co_await coro.join()`。直接阻塞等待未完成的工作可能耗尽线程池，单工作线程尤其如此。 |
 | 协作取消 | `request_stop()` 发出停止请求，长任务通过 `Context::stop_requested()` 检查；不会强制中断线程，也不会撤销已经发生的副作用。 |
-| 子任务停止请求 | `Runtime` / `TaskGroup` 的 `async()`、`silent_async()` 以及 Coro 的 `fork()`、`silent_fork()` 继承父停止请求。需要独立停止域时通过 `Executor` 提交。 |
+| 子任务停止请求 | Runtime / TaskGroup 的 `async`、`silent_async`、`corun` 及 Coro 的 `fork`、`silent_fork`、`run` 默认继承停止链。模板参数 `<false>` 使本次子工作使用独立停止域，父作用域仍等待其完成。 |
 | 外部恢复 | `CoroToken` 不拥有协程。外部操作须同步回调的完成/注销；`resume()` 成功只表示接受恢复请求。 |
-| 任务重绑定 | 替换 callable 前先销毁旧对象；新对象构造失败时，重新绑定有效 callable 后才能执行或导出节点。 |
+| 对象与观察者 | 节点创建时确定执行体。两次执行之间可通过 `TaskObject::object()` 修改状态。Observer 的前后回调均为 `noexcept`，共享状态须自行同步。 |
 
 更详细的依赖规则、结果生命周期和失败回滚见 [异步任务依赖说明](documentation/async-task-dependency-design.md)。
 
@@ -454,7 +456,7 @@ ctest --preset release -LE perfile --no-tests=error
 | `TFL_BUILD_TESTS` | OFF | 构建并注册单元测试 |
 | `TFL_TEST_HEADERS` | ON | 启用测试时在普通及禁用异常模式下逐头文件编译 |
 | `TFL_TEST_CORE_ALLOCATION_FAILURE` | ON | 普通测试构建中运行分配失败回滚检查；Sanitizer 构建跳过，见[测试说明](test/README.md) |
-| `TFL_BUILD_BENCHMARKS` | OFF | 构建 TaskflowLite / Taskflow 对比程序与 `bench_core` |
+| `TFL_BUILD_BENCHMARKS` | OFF | 构建 TaskflowLite / Taskflow 对比程序、`bench_core` 和 `bench_memory_pool` |
 | `TFL_BUILD_DOCS` | OFF | 启用 Doxygen `GenerateDocs` 目标 |
 | `TFL_SANITIZER` | OFF | `OFF`、`ASAN` 或 `TSAN`；MSVC 不支持 TSAN |
 | `TFL_NATIVE_ARCH` | OFF | GCC/Clang 内部 Release 目标使用本机指令集优化 |
@@ -463,7 +465,7 @@ ctest --preset release -LE perfile --no-tests=error
 
 ## 性能对比
 
-仓库包含使用相同场景的 `bench_taskflowlite` / `bench_taskflow` 对比程序，以及覆盖执行上下文的 `bench_core`。先使用 `--smoke` 验证正确性，再在相同编译选项和机器上比较完整工作量；命令及计时范围见 [基准说明](benchmarks/README.md)。
+仓库包含使用相同场景的 `bench_taskflowlite` / `bench_taskflow` 对比程序。`bench_core` 覆盖执行上下文，`bench_memory_pool` 测量同一池实例中的分配、本地与跨线程归还。可以先用 `--smoke` 校验各场景，再在同一机器和构建配置下计时。[基准说明](benchmarks/README.md)
 
 以下数据来自历史测试，未随当前工作区重新测量。原始表未记录双方的精确提交和重复测量分布，应作为参考，不能视为当前版本或所有工作负载的性能保证。
 
@@ -516,6 +518,7 @@ ctest --preset release -LE perfile --no-tests=error
 | 构建选项、依赖与安装 | [cmake/README.md](cmake/README.md) |
 | 测试命令与可选诊断 | [构建与测试](#构建与测试) · [测试说明](test/README.md) |
 | 异步依赖与生命周期 | [依赖说明](documentation/async-task-dependency-design.md) |
+| 内存分配与全局池开关 | [内存池、系统分配与跨线程归还](documentation/memory-design-options.md) |
 | 协程与外部操作 | [协程指南](documentation/coroutines.md) · [call](examples/40_coroutine.cpp) · [fork/join](examples/41_coroutine_fork.cpp) · [CoroToken](examples/42_coroutine_external.cpp) |
 | 分支、跳转与模块 | [条件分支](examples/05_branch.cpp)、[跳转](examples/06_jump.cpp)、[嵌套模块](examples/08_subflow.cpp) |
 | 动态任务 | [Runtime](examples/04_runtime.cpp)、[TaskGroup](examples/26_task_group.cpp)、[动态子图](examples/27_dynamic_subflow.cpp) |

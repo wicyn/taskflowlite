@@ -103,7 +103,8 @@
       "targets": [
         "bench_taskflowlite",
         "bench_taskflow",
-        "bench_core"
+        "bench_core",
+        "bench_memory_pool"
       ]
     },
     {

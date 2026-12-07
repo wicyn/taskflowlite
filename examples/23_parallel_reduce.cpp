@@ -1,4 +1,4 @@
-﻿/// @file 17_parallel_reduce.cpp
+﻿/// @file 23_parallel_reduce.cpp
 /// @brief 演示静态分区的并行归约（与例 09 动态扇出形成对比）。
 ///
 /// 设计对比：
@@ -14,19 +14,19 @@
 /// 静态分区的劣势：
 ///   - 数据规模或 chunk 数运行期才确定时不适用 → 那种场景请用 09 的 Runtime 模式。
 
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <functional>
 #include <iostream>
 #include <vector>
 #include <atomic>
 #include <numeric>
-#include <random>
 #include <thread>
 #include <chrono>
 #include <syncstream>
 
-int main() {
-    std::osyncstream(std::cout) << "=== Example 17: Static-Partition Parallel Reduce ===\n\n";
+static int run_example() {
+    std::osyncstream(std::cout) << "=== Example 23: Static-Partition Parallel Reduce ===\n\n";
 
     tfl::Executor executor(4);
 
@@ -37,10 +37,8 @@ int main() {
     constexpr std::size_t PARTITIONS = 8;   // 静态分区数（编译期常量）
 
     std::vector<int> data(N);
-    {
-        std::mt19937 gen(42);
-        std::uniform_int_distribution<int> dist(1, 10);
-        for (auto& v : data) v = dist(gen);
+    for (std::size_t i = 0; i < N; ++i) {
+        data[i] = static_cast<int>(1 + i % 10);
     }
 
     // 每个分区独立的局部累加器（避免 false sharing：用 alignas）
@@ -104,7 +102,7 @@ int main() {
     // ─────────────────────────────────────────────────────────
     using Clock = std::chrono::steady_clock;
     const auto t0 = Clock::now();
-    executor.async(flow).wait();
+    executor.async(flow).get();
     const auto t1 = Clock::now();
 
     const auto par_us = std::chrono::duration_cast<std::chrono::microseconds>(
@@ -122,8 +120,14 @@ int main() {
               << ", serial = " << serial
               << " (" << (final_sum.load() == serial ? "OK" : "MISMATCH") << ")\n";
     std::osyncstream(std::cout) << "[Time]   parallel = " << par_us << " us, "
-              << "serial = " << seq_us << " us, "
-              << "speedup = " << (static_cast<double>(seq_us) / par_us) << "x\n";
+              << "serial = " << seq_us << " us\n";
+    if (par_us > 0) {
+        std::osyncstream(std::cout) << "speedup = " << static_cast<double>(seq_us) / static_cast<double>(par_us) << "x\n";
+    }
 
-    return 0;
+    return final_sum.load() == serial ? 0 : 1;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

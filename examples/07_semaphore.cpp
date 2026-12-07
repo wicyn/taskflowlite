@@ -2,10 +2,10 @@
 /// @brief 演示 Semaphore 任务级并发控制——限流、延迟激活与容量重置。
 ///   覆盖 acquire/release 绑定、初始容量 0 的事件通知、安全 reset 等场景。
 
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <iostream>
 #include <string>
-#include <mutex>
 #include <chrono>
 #include <thread>
 #include <vector>
@@ -13,16 +13,8 @@
 
 using namespace tfl;
 
-// --- 线程安全日志 ---
-std::mutex g_mtx;
-#define LOG(msg) do { \
-    std::lock_guard<std::mutex> lck(g_mtx); \
-    std::osyncstream(std::cout) << "[Semaphore-Demo] " << msg << std::endl; \
-} while(0)
-
-
-int main() {
-    LOG("=== Semaphore Task-Level Concurrency Test Started ===");
+static int run_example() {
+    std::osyncstream(std::cout) << "[Semaphore-Demo] " << "=== Semaphore Task-Level Concurrency Test Started ===" << '\n';
     // 开启 4 个 Worker 线程，观察限流压制效果
     Executor executor(4);
 
@@ -34,16 +26,16 @@ int main() {
     Semaphore db_pool_sem(2);
 
     {
-        LOG("\n--- [Test 1] DB Connection Pool Rate Limiting (Max: 2) ---");
+        std::osyncstream(std::cout) << "[Semaphore-Demo] " << "\n--- [Test 1] DB Connection Pool Rate Limiting (Max: 2) ---" << '\n';
         Flow flow_io;
         flow_io.name("IO_Stress_Test");
 
         // 一次性提交 5 个并发数据库查询任务
         for (int i = 1; i <= 5; ++i) {
             auto db_task = flow_io.emplace([i] {
-                LOG("  -> Task " << i << " acquired DB connection, starting time-consuming query...");
+                std::osyncstream(std::cout) << "[Semaphore-Demo] " << "  -> Task " << i << " acquired DB connection, starting time-consuming query..." << '\n';
                 std::this_thread::sleep_for(std::chrono::milliseconds(200));
-                LOG("  <- Task " << i << " query finished, releasing connection.");
+                std::osyncstream(std::cout) << "[Semaphore-Demo] " << "  <- Task " << i << " query finished, releasing connection." << '\n';
                 }).name("DB_Query_" + std::to_string(i));
 
             // 核心用法：给任务同时绑定 acquire 和 release
@@ -51,9 +43,9 @@ int main() {
         }
 
         // 提交并阻塞等待完成。你将看到任务严格按 2 个一组输出。
-        executor.async(std::move(flow_io)).wait();
-        LOG("Test 1 finished. Current db_pool_sem available: " << db_pool_sem.value()
-            << " / " << db_pool_sem.max_value());
+        executor.async(std::move(flow_io)).get();
+        std::osyncstream(std::cout) << "[Semaphore-Demo] " << "Test 1 finished. Current db_pool_sem available: " << db_pool_sem.value()
+            << " / " << db_pool_sem.max_value() << '\n';
     }
 
     // ========================================================================
@@ -64,23 +56,23 @@ int main() {
     Semaphore init_event_sem(3, 0);
 
     {
-        LOG("\n--- [Test 2] Delayed Activation & Event Notification (Init: 0, Max: 3) ---");
+        std::osyncstream(std::cout) << "[Semaphore-Demo] " << "\n--- [Test 2] Delayed Activation & Event Notification (Init: 0, Max: 3) ---" << '\n';
         Flow flow_event;
         flow_event.name("Event_Driven_Test");
 
         // 创建 3 个饥饿的消费者任务。启动时会尝试 acquire，失败后挂起。
         for (int i = 1; i <= 3; ++i) {
             flow_event.emplace([i] {
-                LOG("    [Consumer " << i << "] finally got authorization, starting subsequent logic!");
+                std::osyncstream(std::cout) << "[Semaphore-Demo] " << "    [Consumer " << i << "] finally got authorization, starting subsequent logic!" << '\n';
                 }).name("Consumer_" + std::to_string(i))
                     .acquire(init_event_sem); // 注意：只 acquire，不 release
         }
 
         // 创建生产者任务，负责初始化资源后一次性释放 3 个配额。
         auto producer = flow_event.emplace([] {
-            LOG("  [Producer] Performing long global initialization...");
+            std::osyncstream(std::cout) << "[Semaphore-Demo] " << "  [Producer] Performing long global initialization..." << '\n';
             std::this_thread::sleep_for(std::chrono::milliseconds(300));
-            LOG("  [Producer] Initialization complete! Releasing 3 semaphore quotas to wake up consumers.");
+            std::osyncstream(std::cout) << "[Semaphore-Demo] " << "  [Producer] Initialization complete! Releasing 3 semaphore quotas to wake up consumers." << '\n';
             }).name("Producer");
 
         // 核心用法：给任务绑定多次 release，或分别 release。
@@ -89,35 +81,39 @@ int main() {
 
         // 注意：这里没有设置 'precede' 依赖边！
         // 消费者和生产者在图层面完全并行；同步完全通过信号量机制完成。
-        executor.async(std::move(flow_event)).wait();
+        executor.async(std::move(flow_event)).get();
 
-        LOG("Test 2 finished. Current init_event_sem available: " << init_event_sem.value());
+        std::osyncstream(std::cout) << "[Semaphore-Demo] " << "Test 2 finished. Current init_event_sem available: " << init_event_sem.value() << '\n';
     }
 
     // ========================================================================
     // 场景 3：状态重置与异常防护
     // ========================================================================
     {
-        LOG("\n--- [Test 3] Semaphore Safe Reset ---");
+        std::osyncstream(std::cout) << "[Semaphore-Demo] " << "\n--- [Test 3] Semaphore Safe Reset ---" << '\n';
 
-        LOG("db_pool_sem max capacity before reset: " << db_pool_sem.max_value());
+        std::osyncstream(std::cout) << "[Semaphore-Demo] " << "db_pool_sem max capacity before reset: " << db_pool_sem.max_value() << '\n';
 
         // 动态扩容：假设业务需要在运行时把 DB 连接池升级到 10
         if (!db_pool_sem.reset(10)) return 1;
-        LOG("db_pool_sem max capacity after reset: " << db_pool_sem.max_value()
-            << " (Available: " << db_pool_sem.value() << ")");
+        std::osyncstream(std::cout) << "[Semaphore-Demo] " << "db_pool_sem max capacity after reset: " << db_pool_sem.max_value()
+            << " (Available: " << db_pool_sem.value() << ")" << '\n';
 
         // 同时显式指定当前可用值
         if (!db_pool_sem.reset(10, 5)) return 1;
-        LOG("db_pool_sem max capacity after reset with current value: " << db_pool_sem.max_value()
-            << " (Available: " << db_pool_sem.value() << ")");
+        std::osyncstream(std::cout) << "[Semaphore-Demo] " << "db_pool_sem max capacity after reset with current value: " << db_pool_sem.max_value()
+            << " (Available: " << db_pool_sem.value() << ")" << '\n';
 
         // 异常测试防护：如果有任务当前正挂起等待，严禁 reset！
         // 因为 reset 操作可能导致 m_waiters 节点与容量之间发生逻辑撕裂。
-        // 源码中抛出的异常完美防止了这一点。
+        // 等待链非空时 reset 返回 false，并保留原配额。
     }
 
     executor.wait_for_all();
-    LOG("\n=== Semaphore Test Completed Successfully ===");
+    std::osyncstream(std::cout) << "[Semaphore-Demo] " << "\n=== Semaphore Test Completed Successfully ===" << '\n';
     return 0;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

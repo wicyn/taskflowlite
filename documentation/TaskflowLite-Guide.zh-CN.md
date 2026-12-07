@@ -4,7 +4,7 @@
 公开接口 · 任务图 · 异步执行 · 动态运行时 · 调度模型 · 生命周期
 
 - 项目源码：`wicyn/taskflowlite`
-- 语言标准：**C++20**
+- 语言标准：**C++20，64 位目标**
 - 许可证：**MIT**
 
 > 本手册直接说明本仓库的公开 API、执行语义与生命周期约束，以 `taskflowlite/core`、入口头文件、CMake、测试和 01-42 示例为依据，并提供 31 组实战场景。
@@ -113,7 +113,7 @@ flowchart TD
 | 运行中派生子任务 | `Runtime::async` | `Runtime::cowait/cowait_until` | 使用协作等待 |
 | 运行中动态构图 | `SubFlow` | `run()` + `cowait()` | 只构图不会自动执行 |
 | 在一个作用域管理一组任务 | `TaskGroup` | `group.cowait()` | 析构只等待，不传播子任务异常 |
-| 同步执行一个图 | `corun` | 调用返回即完成 | Worker 内自动协作执行 |
+| 同步执行一批互不重叠的图 | `corun` | 调用返回即完成 | Worker 内自动协作执行 |
 | 控制资源并发 | `Task::acquire/release` + `Semaphore` | 框架挂起/重新发布 Work | 不阻塞 Worker |
 | 保留业务对象状态 | `emplace_object/defer_async_object` | `object()` | `object()` 本身不做同步 |
 
@@ -171,11 +171,7 @@ ready Work 可能：
 
 主入口包含 `Task`、`AsyncFuture`、`AsyncTask`、`TaskObject`、`AsyncTaskObject`、`TaskGroup`、`Flow`、`Branch`、`Jump`、`Runtime`、`SubFlow`、`Coro`、`CoroTask`、`CoroToken`、`Executor` 和 Work 工厂。
 
-显式异常锚点当前不是主入口直接包含项，使用时建议明确包含：
-
-```cpp
-#include <taskflowlite/core/scoped_exception_anchor.hpp>
-```
+主入口也提供 `ScopedExceptionAnchor`、`MemoryPool`、`ObjectPool` 和 `SystemAllocator`。
 
 ## 3.2 库信息查询
 
@@ -206,7 +202,7 @@ TASKFLOWLITE_VERSION_PATCH
 - 标准库需要支持当前代码使用的 `std::format`、原子等待等功能；
 - GCC 路线建议使用 GCC 13+ 配套 libstdc++；
 - Windows 由 CMake target 自动补 `/utf-8`、`/Zc:__cplusplus`；
-- 非 MSVC、非 Apple 平台由导出 target 链接 `atomic`；
+- 非 MSVC、非 Apple 平台在配置时探测指针和 64 位原子操作，工具链需要时由导出目标链接 `atomic`；
 - 核心库没有第三方运行时依赖。
 
 ---
@@ -364,15 +360,12 @@ flow.linearize(tasks);
 ## 6.3 Placeholder
 
 ```cpp
-auto node = flow.placeholder();
-node.name("configured later");
-
-node.work([] {
-    // 真正执行体
-});
+auto [left, right, publish] = flow.emplace([] {}, [] {}, [] {});
+auto ready = flow.placeholder().name("ready");
+ready.succeed(left, right).precede(publish);
 ```
 
-Placeholder 适合先构拓扑、后绑定 callable。
+占位节点可以命名、建边和配置资源。前驱完成后，它把就绪条件传给后继；自身始终没有用户执行体。
 
 ## 6.4 批量 emplace
 
@@ -399,7 +392,7 @@ flow.clear();
 
 | 接口 | 典型用途 | 返回值 |
 | --- | --- | --- |
-| `placeholder()` | 先建结构，后绑定执行体 | `Task` |
+| `placeholder()` | 不执行用户代码的依赖汇合点 | `Task` |
 | `emplace(callable)` | Basic / Branch / Jump / Runtime / SubFlow 节点 | `Task` |
 | `emplace(graph, ...)` | Module 节点 | `Task` |
 | `emplace_object<T>(args...)` | 在 Work 内原地构造业务对象 | `TaskObject<T>` |
@@ -471,28 +464,20 @@ task.for_each_successor([](tfl::TaskView view) {
 });
 ```
 
-## 7.3 替换 callable，但保留节点身份
+## 7.3 两次运行之间修改任务参数
 
 ```cpp
-tfl::Flow flow;
+int input = 10;
 int value = 0;
-
-auto task = flow.placeholder();
-task.name("editable");
-
-task.work([&] { value = 10; });
+auto task = flow.emplace([&] { value = input * 2; }).name("scale");
 executor.corun(flow);
-
-task.work([&] { value += 32; });
+assert(value == 20);
+input = 21;
 executor.corun(flow);
+assert(value == 42);
 ```
 
-`work(...)` 只替换 Payload；节点身份、名称、边关系、Semaphore 配置和 Observer 仍属于同一个 Work。
-
-如果 `work(...)` 构造新的 Payload 时抛异常，原 callable 已被释放；再次执行图之前，必须为该节点重新绑定有效 callable。对应回归见 `test/core_allocation_failure.cpp` 的 `payload_replace` 场景。
-
----
-
+执行体在创建节点时确定。借用对象覆盖两次执行，调用方在第一次完成后更新输入。若须改变节点类型，可在静止期删除旧节点，再创建新节点并连接所需的边。
 
 ## 7.4 Task 的四类操作
 
@@ -500,8 +485,8 @@ executor.corun(flow);
 | --- | --- | ---: |
 | 查询 | `valid/name/type/num_* / exception_ptr` | 否 |
 | 拓扑 | `precede/succeed/remove_*/clear_*` | 是 |
-| 执行体 | `work/work_object` | 是 |
-| 资源/诊断 | `acquire/release/register_observer/dump` | 是 |
+| 导出 | `dump` | 否 |
+| 资源/诊断 | `acquire/release/register_observer` | 是 |
 
 ### 遍历邻接任务
 
@@ -516,41 +501,35 @@ snapshot.for_each_predecessor([](tfl::TaskView prev) {
 });
 ```
 
-### 保留拓扑，只替换执行对象
+### 读取节点拥有的对象
 
 ```cpp
 struct Counter {
     int value{};
     void operator()() { ++value; }
 };
-
-auto node = flow.placeholder();
+auto node = flow.emplace_object<Counter>();
 auto sink = flow.emplace([] {});
 node.precede(sink);
-
-Counter& counter = node.work_object<Counter>();
 executor.corun(flow);
-assert(counter.value == 1);
+assert(node.object().value == 1);
 ```
 
-`work()` / `work_object()` 不改变 Work 身份、名称、已有边、Semaphore 配置和 Observer；替换先销毁旧 payload，新构造失败后必须重新绑定有效 callable 才能再次执行或导出；不能依赖保留旧对象。
+`TaskObject<T>::object()` 借用节点内的对象，适合在图静止时检查或设置状态。
 
 # 8. 建边：checked 与 unchecked
 
 ## 8.1 默认 checked
 
 ```cpp
-a.precede(b);
-b.succeed(a);
+a.precede(b);  // 等价写法为 b.succeed(a)，同一条边只添加一次。
 ```
 
-默认检查空句柄、跨图、重复边以及非法闭环等构图错误。
+建边前须保证各句柄有效。默认检查跨图、重复边以及非法闭环。
 
 ## 8.2 显式跳过检查
 
 ```cpp
-a.precede<false>(b);
-b.succeed<false>(a);
 flow.linearize<false>(a, b, c);
 ```
 
@@ -570,6 +549,7 @@ flow.linearize<false>(a, b, c);
 
 | TaskType | 用户 callable 形式 | 调度语义 |
 | --- | --- | --- |
+| `None` | 无 | 空任务句柄查询 `type()` 的结果 |
 | `Placeholder` | 无 | 只传播依赖 |
 | `Basic` | `f()` | 普通任务 |
 | `Branch` | `f(Branch&)` | 选择一个后继 |
@@ -578,7 +558,7 @@ flow.linearize<false>(a, b, c);
 | `MultiJump` | `f(MultiJump&)` | 强制激活多个目标 |
 | `Runtime` | `f(Runtime&)` | 执行期间派生工作 |
 | `Coroutine` | `f(Coro&) -> CoroTask<R>` | 挂起、恢复和结构化子任务 |
-| `Graph` | graph holder | 执行嵌套子图 |
+| `Graph` | graph holder 或 `f(SubFlow&)` | 执行静态模块，或由 callable 构建并启动动态子图 |
 
 `SubFlow` callable 也是公共构图方式：
 
@@ -743,14 +723,12 @@ auto module = outer.emplace(child, std::uint64_t{3});
 ## 12.2 谓词控制
 
 ```cpp
-int rounds = 0;
-
-auto module = outer.emplace(child, [&] {
-    return rounds++ >= 5;   // true 表示停止
+auto module = outer.emplace(child, [](std::uint64_t iteration) {
+    return iteration == 5;   // true 表示停止
 });
 ```
 
-谓词语义统一为：**true 停止，false 继续下一轮**。
+每次激活从索引 0 开始，在执行该轮之前检查。返回 true 停止，返回 false 执行该轮。非负整数次数按值捕获；有符号负数会转换成很大的无符号次数。
 
 ## 12.3 模块与外层图重复执行
 
@@ -786,7 +764,7 @@ auto warmup = main.emplace(decode, std::uint64_t{5});
 
 ```cpp
 std::atomic<bool> done{false};
-auto loop = main.emplace(decode, [&] {
+auto loop = main.emplace(decode, [&](std::uint64_t) {
     return done.load(std::memory_order_acquire);
 });
 ```
@@ -834,18 +812,12 @@ task.acquire(semaphore);
 
 - 不复制；
 - 不增加生命周期；
-- 节点销毁、被 `erase/clear` 或 callable 被替换后引用失效；
+- `erase`、`clear` 或所属图析构销毁节点时，引用失效；
 - 与任务并发访问时由应用负责同步。
 
-## 13.1 原地替换
+## 13.1 构造失败与重试
 
-普通 `Task` 也支持：
-
-```cpp
-auto& object = task.work_object<Counter>();
-```
-
-同样保留节点身份和拓扑，只替换执行对象。
+单个 `emplace_object<T>(args...)` 会先构造节点，再将它加入图中。构造失败会向调用方传播异常，已存在的节点仍可执行。修正参数后可重新创建新节点。测试见 [core_allocation_failure.cpp](../test/core_allocation_failure.cpp)。
 
 ---
 
@@ -911,7 +883,7 @@ std::cout << task.get();
 | `async` | 是 | `AsyncFuture<R>` | 普通异步计算/依赖 |
 | `defer_async` | 否 | `AsyncTask<R>` | 先配置 name/Semaphore/Observer/依赖 |
 | `defer_async_object<T>` | 否 | `AsyncTaskObject<R,T>` | 原地业务对象 + 延迟启动 |
-| `corun(graph)` | 是 | 同步返回 | 同步执行一张图 |
+| `corun(graphs...)` | 是 | 同步返回 | 同步执行一张或多张图 |
 | `wait_for_all()` | - | - | 等当前观察到的顶层 topology 归零 |
 
 ### callable、Runtime、SubFlow、Graph 都可提交
@@ -966,7 +938,7 @@ future.wait();  // 只等完成，不抛任务异常
 future.get();   // 等完成 + 传播任务异常 + 读取结果
 ```
 
-`get()` 是**非消费式**的，可以重复调用。
+`get()` 是**非消费式**的，可以重复调用。空 Future 的 `wait()` 直接返回，`get()` 报错，`dump()` 返回空字符串，流重载不写入文本。
 
 ### 返回类型
 
@@ -1070,8 +1042,8 @@ task.start(empty, a);
 
 ```cpp
 struct Trace final : tfl::TaskObserver {
-    void on_before(tfl::WorkerView) override {}
-    void on_after(tfl::WorkerView) override {}
+    void on_before(tfl::WorkerView) noexcept override {}
+    void on_after(tfl::WorkerView) noexcept override {}
 };
 
 tfl::Semaphore gpu_slots(2);
@@ -1192,8 +1164,8 @@ executor.async(flow, 10).get();
 谓词：
 
 ```cpp
-executor.async(flow, [&] {
-    return stop_condition();
+executor.async(flow, [&](std::uint64_t iteration) {
+    return iteration == 10 || stop_condition();
 }).get();
 ```
 
@@ -1229,13 +1201,11 @@ task.get();
 
 ## 20.1 `Executor::corun`
 
-用于“我就想同步执行这一个图”。
-
 ```cpp
-executor.corun(flow);
+executor.corun(left, right);
 ```
 
-Worker 内调用时使用协作等待；外部线程调用时阻塞外部线程。
+一次调用可执行一张或多张互不重叠的可变图（包括嵌套模块）。图在调用期间借用，临时图也有效。本批使用独立的完成、异常及停止作用域，不增加顶层提交计数。Worker 协作推进就绪任务，外部调用线程等待本批完成；异常在调用点重抛。
 
 ## 20.2 `wait_for_all`
 
@@ -1311,31 +1281,22 @@ Runtime 派生的工作：
 - 异步子任务拥有独立 Topology；
 - 子 Topology 以当前 Topology 为父，因此继承父级停止请求。
 
-## 22.2 `run(graph)`
+## 22.2 `run(graphs...)`
 
 ```cpp
-rt.run(flow);
-```
-
-把子图 source 节点挂到当前 Work，然后立即返回。
-
-随后：
-
-```cpp
+rt.run(left, right);
 rt.cowait();
 ```
 
-等待当前 Runtime 父 Work 已挂接的动态子工作。
+`run` 只接受可变左值图，把这批图的源节点挂到当前 Work 后返回。`cowait` 等待当前 Work 所有已挂接的子工作。图及其借用数据须活到执行完成，各图的活跃节点不可重叠。
 
-## 22.3 `corun(graph)`
+## 22.3 `corun(graphs...)`
 
 ```cpp
-rt.corun(flow);
+rt.corun(left, right);
 ```
 
-建立一个独立局部 AnchorWork，只等待这次子图，并在该局部边界重抛异常。
-
-当当前 Runtime 还挂着其他独立子任务，而你只想等某一个图时，`corun` 比“run + cowait 所有孩子”更精确。
+`corun` 为这批图建立局部锚点，借用左值或右值至返回，只等待本批完成，并在该处重抛异常。默认继承当前停止请求。`rt.corun<false>(left, right)` 使用独立停止域。
 
 ## 22.4 `cowait_until`
 
@@ -1356,8 +1317,8 @@ rt.cowait_until([&] {
 | --- | --- | ---: |
 | `silent_async(task)` | 派生 fire-and-forget 子任务 | 否 |
 | `async(task, deps...)` | 派生带 Future 的子任务 | 否 |
-| `run(graph)` | 把图挂到当前 Work | 否 |
-| `corun(graph)` | 在独立锚点下执行图 | 是，协作等待 |
+| `run(graphs...)` | 把图挂到当前 Work | 否 |
+| `corun(graphs...)` | 在独立锚点下执行图 | 是，协作等待 |
 | `cowait()` | 等当前 Work 已挂接子任务 | 是，协作等待 |
 | `cowait_until(pred)` | 执行调度直到谓词成立 | 是，协作等待 |
 
@@ -1473,29 +1434,16 @@ auto root = executor.async([](tfl::Runtime& rt) {
 ## 24.2 `run` 与 `corun`
 
 ```cpp
-group.run(flow);    // 提交到组，立即返回
-group.cowait();       // 等组内全部工作
-
-group.corun(flow);  // 只等这次图
+group.run(left, right);     // 借用两个可变左值
+group.cowait();             // 等组内全部工作
+group.corun(left, right);   // 只等这一批
 ```
 
-Runtime / TaskGroup 的 `run` 只接受可修改的左值图持有者，借用的图须存活到 `cowait()` 返回；
-同步 `corun` 支持临时图，其寿命覆盖整个同步调用。
+`corun` 也可借用临时图直到返回；每批图及模块的物理节点必须互不重叠。
 
-## 24.3 独立于父停止域的任务
+## 24.3 停止域与完成归属
 
-如果业务上需要独立顶层任务，不要通过当前 group/runtime 派生，而是显式使用：
-
-```cpp
-auto independent = rt.executor().async([] {
-    ...
-});
-```
-
-它是 Executor 顶层异步任务，不以当前 Runtime 的 Topology 为父。
-
----
-
+`group.async<false>(callable)`、`silent_async<false>` 和 `corun<false>` 可以隔离父级停止请求，子工作仍计入相应的完成范围。需要拥有自己顶层 Future 的独立提交时，使用 `rt.executor().async(callable)`。
 
 ## 24.4 TaskGroup 的局部批处理
 
@@ -1561,7 +1509,7 @@ future.get();
 
 ## 26.1 停止沿父 Topology 链继承
 
-Runtime、TaskGroup 派生任务会检查当前 Topology 及祖先 Topology。
+Runtime、TaskGroup 和 Coro 的子工作默认检查当前 Topology 及祖先的停止请求。支持 `InheritStop` 的接口可用 `<false>` 隔离本次停止域；父级仍等待关联子工作的完成。
 
 顶层 `executor.async` 创建独立停止域。
 
@@ -1608,11 +1556,9 @@ try {
 
 `wait()` 只负责完成同步，不负责传播异步任务异常。
 
-## 27.2 Observer 异常
+## 27.2 Observer 内部错误
 
-`TaskObserver::on_before/on_after` 当前允许抛异常。框架把它们和 callable 异常一样纳入当前 Work 的异常流程。
-
-不要把 Observer 当作“永远 noexcept 的日志接口”；观察器出错会影响对应任务执行结果。
+`TaskObserver::on_before` 和 `on_after` 都是 `noexcept`。诊断代码可能抛异常时，在回调内捕获并将信息存入受同步保护的状态，等待完成后交给调用方处理。任务执行体自身抛出的异常仍沿其执行作用域传播。
 
 ## 27.3 TaskGroup
 
@@ -1708,25 +1654,18 @@ task.acquire(gpu_slots, 2);
 task.release(gpu_slots, 2);
 ```
 
-## 29.1 多 Semaphore 是 all-or-nothing
-
-当一个 Work 同时需要多个资源：
+## 29.1 多资源获取与回滚
 
 ```cpp
-task.acquire(cpu_slot);
-task.acquire(gpu_slot);
+task.acquire(cpu_slot).acquire(gpu_slot);
+task.release(gpu_slot).release(cpu_slot);
 ```
 
-执行前会按固定全局顺序锁定目标 Semaphore：
+1. 执行器按 Semaphore 地址顺序逐个尝试扣减，分别持有单个资源的锁。
+2. 任一资源不足，先逆序归还已取得的配额，再在失败资源的锁内复查。此时配额已恢复则重新尝试，否则把 Work 挂到等待链。
+3. 释放或回滚会唤起等待者重新竞争。只有全部获取成功才执行任务体。
 
-1. 检查所有请求能否同时满足；
-2. 全部满足：一次性扣减；
-3. 任意一个不满足：**一个都不扣**；
-4. 把 Work 放进缺资源的等待链；
-5. 释放资源后，waiter 被重新发布；
-6. 被唤醒 Work 重新竞争它的全部资源。
-
-这避免“先拿到 A、拿不到 B、自己占着 A 等 B”的资源死锁模式。
+`value()` 是单个资源的瞬时快照，可能看到回滚前的短暂扣减。数量为 0 的配置仍可遍历并参与查重；运行时跳过该项。
 
 ## 29.2 reset
 
@@ -1765,7 +1704,7 @@ task.acquire(camera)
     .release(camera);
 ```
 
-内部不会按调用顺序一个个“拿锁”。Work 会把 acquire 请求按 Semaphore 地址建立固定顺序，在统一持锁后先检查全部配额：
+Work 按地址顺序逐个尝试获取，挂起等待前会归还已取得的资源。
 
 `reset()` 只适合资源静止期配置；当前存在 waiter 时返回 `false` 并保持原状态。
 
@@ -1774,12 +1713,13 @@ task.acquire(camera)
 ```cpp
 class TraceObserver : public tfl::TaskObserver {
 public:
-    void on_before(tfl::WorkerView worker) override {
-        std::cout << "before on worker " << worker.id() << '\n';
+    std::atomic<std::size_t> last_start{0}, last_finish{0};
+    void on_before(tfl::WorkerView worker) noexcept override {
+        last_start.store(worker.id(), std::memory_order_relaxed);
     }
 
-    void on_after(tfl::WorkerView worker) override {
-        std::cout << "after on worker " << worker.id() << '\n';
+    void on_after(tfl::WorkerView worker) noexcept override {
+        last_finish.store(worker.id(), std::memory_order_relaxed);
     }
 };
 ```
@@ -1808,28 +1748,28 @@ Observer 位于实际任务调用路径，不要在热任务中做重锁、大�
 
 ---
 
-## 30.1 一个可计时的 TaskObserver
+## 30.1 统计执行次数的 TaskObserver
 
 ```cpp
-struct TimingObserver final : tfl::TaskObserver {
+struct CountingObserver final : tfl::TaskObserver {
     std::atomic<std::uint64_t> starts{0};
     std::atomic<std::uint64_t> finishes{0};
 
-    void on_before(tfl::WorkerView) override {
+    void on_before(tfl::WorkerView) noexcept override {
         starts.fetch_add(1, std::memory_order_relaxed);
     }
 
-    void on_after(tfl::WorkerView) override {
+    void on_after(tfl::WorkerView) noexcept override {
         finishes.fetch_add(1, std::memory_order_relaxed);
     }
 };
 
-auto observer = task.register_observer<TimingObserver>();
+auto observer = task.register_observer<CountingObserver>();
 executor.corun(flow);
 assert(observer->starts == observer->finishes);
 ```
 
-Observer 可能被多个 Worker 并发调用；观察者内部共享状态需要自行同步。Observer 回调抛出的异常也进入当前 Work 的统一异常归档路径。
+Observer 可能被多个 Worker 并发调用；观察者内部共享状态需要自行同步。诊断异常须在 noexcept 回调内处理。
 
 # 31. WorkerHandler：线程生命周期钩子
 
@@ -2385,14 +2325,16 @@ Idle -> Running -> Finished
 
 # 43. 内存、对象和结果存储
 
-## 43.1 Work 对象池
+## 43.1 Work 节点和协程帧的存储
 
-`TFL_ENABLE_TASK_POOL` 默认开启，Work 创建/销毁可以走共享对象池以降低频繁 new/delete 成本。
+Work 节点和协程帧通过全局对象 `tfl::default_memory_pool` 申请和归还存储。默认后端 `DefaultMemoryPool` 是 `MemoryPool<>` 的别名，默认对齐以内的 1 至 65536 字节请求使用尺寸档，超大或过对齐请求交给 `SystemAllocator`。
 
-关闭：
+每个尺寸档有 8 个桶。池构造时为各档的 0 号桶分配首个 slab，其余桶按需扩容。任意线程可通过块头把块归还到原桶的原子链，分配端在本地空闲链耗尽时持桶锁接管归还链。已挂入池的 slab 保留至池析构。[内存池接口与生命周期](memory-design-options.md)
+
+要让全局入口直接使用系统分配器，可在包含头文件前定义开关。
 
 ```cpp
-#define TFL_ENABLE_TASK_POOL 0
+#define TFL_ENABLE_GLOBAL_MEMORY_POOL 0
 #include <taskflowlite/taskflowlite.hpp>
 ```
 
@@ -2431,7 +2373,7 @@ flowchart TD
 
 ## 43.5 Async Work 生命周期要点
 
-因此“Future 句柄析构”不等于“任务立即销毁”：任务可能仍在执行，或仍被用户持有的 Future / Task 强引用保护。相反，一个已完成任务如果仍被 Future 保存，也会继续保留结果槽供重复 `get()`。
+执行引用和 `AsyncFuture`、`AsyncTask` 句柄共同决定异步 Work 的寿命。任务完成后，只要还有这样的句柄，结果槽就能供后续 `get()` 使用。静态图的 `Task` 是借用句柄。
 
 # 44. 禁用异常
 
@@ -2490,9 +2432,9 @@ Debug 默认启用，用于发现同一 Work 上一轮还没真正完成却再�
 
 它可能影响类型布局，同一程序翻译单元必须一致。
 
-## 45.4 `TFL_ENABLE_TASK_POOL`
+## 45.4 `TFL_ENABLE_GLOBAL_MEMORY_POOL`
 
-控制 Work 对象池。Benchmark 或 allocator fault-injection 时可显式关闭以得到更可控的分配路径。
+默认值为 1。设为 0 时，`default_memory_pool` 使用 `SystemAllocator`，其 `capacity(size, align)` 返回请求字节数。显式创建的 `MemoryPool`、`BlockPool` 和 `ObjectPool` 在两种配置下均独立管理存储。
 
 ---
 
@@ -2609,17 +2551,18 @@ group.cowait();
 
 当前仓库在普通测试构建中默认启用独立 allocator fault-injection 回归（`TFL_TEST_CORE_ALLOCATION_FAILURE=ON`；Sanitizer 构建跳过全局分配器注入），覆盖：
 
-- `AsyncTask::start` dependency storage；
-- predecessor 动态 successor 注册；
-- Payload replacement；
-- Executor / Runtime / TaskGroup 异步提交。
+- 已完成的前驱直接计入完成数。
+- 在活动前驱上登记后继失败时，释放锁、撤销已登记的边，使延迟任务可重试启动。
+- 单次 `emplace` 构造 callable 失败时，已有节点、边和捕获仍有效。
+- Executor、Runtime 和 TaskGroup 异步提交失败时清理执行引用和计数。
+- 内存池构造失败时释放已建尺寸档，扩容遇到并发归还时重新检查原桶。
 
 这说明维护层已经把“提交途中分配失败不能留下不可恢复半状态”作为核心测试目标。
 
 对应用层仍建议：
 
 1. 不把 OOM 恢复作为正常业务控制流；
-2. 对必须在资源极限下运行的系统，实际用你自己的编译器、allocator、`TFL_ENABLE_TASK_POOL` 配置跑仓库 allocation tests；
+2. 对必须在资源极限下运行的系统，实际用你自己的编译器、allocator、`TFL_ENABLE_GLOBAL_MEMORY_POOL` 配置跑仓库 allocation tests；
 3. 不假设一个由多个分配步骤组成的高层批量操作天然具有事务回滚，除非对应 API 文档明确保证；
 4. `FlowBuilder::emplace(Ts...)`、unchecked 多边插入等已经明确是逐项生效，不提供整个调用的全事务。
 
@@ -2690,7 +2633,7 @@ cmake --build build/bench --parallel
 - 相同 Worker 数；
 - 相同任务图；
 - 相同工作量；
-- 构图是否计入计时保持一致；
+- 两套对比在计时前构建静态图与执行器，从提交到等待完成使用同一计时区间；
 - Release 编译选项一致；
 - allocator/object pool 配置一致；
 - 不把 Observer、日志 I/O 混入调度开销；
@@ -2716,7 +2659,7 @@ cmake --build build/bench --parallel
 
 # 51. 完整实战示例集
 
-这一章不再重复解释 API 定义，而是回答“**实际代码怎么组合**”。为了控制篇幅，除特别标注外，代码块省略重复的 `#include <taskflowlite/taskflowlite.hpp>` 和 `main()` 外壳；把代码放入 `main()` 即可按同样方式使用。
+这一章不再重复解释 API 定义，而是回答“**实际代码怎么组合**”。为了控制篇幅，除特别标注外，代码块省略重复的 `#include <taskflowlite/taskflowlite.hpp>` 和 `main()` 外壳；片段中的 `executor` 和 `flow` 分别为已创建的 `tfl::Executor` 和 `tfl::Flow`；业务函数由调用方提供。
 
 当前手册提供 **31 组使用场景**，再加上仓库自身的 01-42 示例，形成从入门到内部调试的完整练习路径。
 
@@ -2771,24 +2714,18 @@ executor.corun(flow);
 
 已由上层保证图一定合法时可以使用 `linearize<false>(...)` 跳过拓扑检查；它仍可能因为边表扩容发生分配失败。
 
-## 51.3 示例 3：Placeholder 先占拓扑，稍后绑定执行体
+## 51.3 示例 3：用 Placeholder 汇合两个前驱
 
 ```cpp
 tfl::Flow flow;
-auto input = flow.emplace([] { std::cout << "input\n"; });
-auto stage = flow.placeholder().name("replaceable");
-auto sink  = flow.emplace([] { std::cout << "sink\n"; });
-
-flow.linearize(input, stage, sink);
-
-stage.work([] { std::cout << "algorithm A\n"; });
-executor.corun(flow);
-
-stage.work([] { std::cout << "algorithm B\n"; });
+auto [load, validate, publish] = flow.emplace([] {}, [] {}, [] {});
+auto ready = flow.placeholder().name("ready");
+ready.succeed(load, validate);
+ready.precede(publish);
 executor.corun(flow);
 ```
 
-节点身份和已有边没有变化，变的是 Work 的 payload。适合插件算法、运行模式切换、测试替身。
+`publish` 在两个输入节点和汇合点完成后才会运行。
 
 ## 51.4 示例 4：Branch 实现真正的 if/else 路由
 
@@ -2801,11 +2738,7 @@ auto route = flow.emplace([&](tfl::Branch& branch) {
 
 auto fast = flow.emplace([] { std::cout << "fast\n"; }).name("fast");
 auto safe = flow.emplace([] { std::cout << "safe\n"; }).name("safe");
-auto done = flow.emplace([] { std::cout << "done\n"; });
-
 route.precede(fast, safe);
-fast.precede(done);
-safe.precede(done);
 executor.corun(flow);
 ```
 
@@ -2839,10 +2772,11 @@ auto work = flow.emplace([&] {
 });
 
 auto check = flow.emplace([&](tfl::Jump& jump) {
-    if (!succeed()) jump.select(0);   // successor 0 = work
+    jump.select(succeed() ? 1 : 0);   // 1 结束，0 重试
 });
 
 auto done = flow.emplace([] { std::cout << "done\n"; });
+flow.placeholder().precede(work);  // 循环需要零入度入口
 work.precede(check);
 check.precede(work, done);
 executor.corun(flow);
@@ -2890,27 +2824,24 @@ std::cout << node.object().calls << '\n';    // 2
 
 不要在任务仍可能并发执行时无同步地读写 `object()`。
 
-## 51.9 示例 9：保留拓扑，只替换对象实现
+## 51.9 示例 9：保留拓扑，调整对象参数
 
 ```cpp
 struct Algorithm {
-    explicit Algorithm(int gain) : gain(gain) {}
-    int gain{};
-    void operator()() const { std::cout << gain << '\n'; }
+    int factor = 10;
+    int result = 0;
+    void operator()() { result = 2 * factor; }
 };
-
-auto stage = flow.placeholder().name("algorithm");
-auto sink  = flow.emplace([] {});
-stage.precede(sink);
-
-Algorithm& a = stage.work_object<Algorithm>(10);
+tfl::Flow flow;
+auto stage = flow.emplace_object<Algorithm>();
 executor.corun(flow);
-
-Algorithm& b = stage.work_object<Algorithm>(20);
+assert(stage.object().result == 20);
+stage.object().factor = 21;
 executor.corun(flow);
+assert(stage.object().result == 42);
 ```
 
-已有名称、边、Semaphore 和 Observer 都留在同一个 Work 上；旧对象引用在替换成功后失效。
+两次执行使用同一业务对象；节点销毁时，对象及指向它的引用结束有效期。
 
 ## 51.10 示例 10：`async` 返回值与重复 `get()`
 
@@ -3151,7 +3082,7 @@ for (int i = 0; i < 8; ++i) {
 executor.corun(flow);
 ```
 
-多资源 acquire 使用固定排序 + all-or-nothing 检查；不会先拿一部分再等待另一部分。
+多资源 acquire 按固定顺序尝试获取，任何一项不足都先归还已取得的配额。
 
 ## 51.24 示例 24：一个任务同时需要 GPU + 内存池
 
@@ -3164,7 +3095,7 @@ infer.acquire(gpu).acquire(buffers, 2);
 infer.release(buffers, 2).release(gpu);
 ```
 
-只有两个资源都满足时才统一扣减；任何一个不足都不会留下“部分占有”。
+逐项取得两种资源后才进入任务体；等待时不占有先前获得的配额。
 
 ## 51.25 示例 25：Observer 做轻量任务计数
 
@@ -3173,8 +3104,8 @@ struct CounterObserver final : tfl::TaskObserver {
     std::atomic<int> before{0};
     std::atomic<int> after{0};
 
-    void on_before(tfl::WorkerView) override { ++before; }
-    void on_after(tfl::WorkerView) override { ++after; }
+    void on_before(tfl::WorkerView) noexcept override { ++before; }
+    void on_after(tfl::WorkerView) noexcept override { ++after; }
 };
 
 auto task = flow.emplace([] {});
@@ -3269,10 +3200,11 @@ auto backoff = flow.emplace([&] {
     }
 });
 auto gate = flow.emplace([&](tfl::Jump& jump) {
-    if (!ok && attempt < 5) jump.select(0);
+    jump.select(!ok && attempt < 5 ? 0 : 1);
 });
 auto done = flow.emplace([] {});
 
+flow.placeholder().precede(call);
 flow.linearize(call, backoff, gate);
 gate.precede(call, done);
 executor.corun(flow);
@@ -3280,23 +3212,23 @@ executor.corun(flow);
 
 把“是否继续”和“本轮副作用”分开，循环更容易审计。
 
-## 51.30 示例 30：运行之间替换算法，但不重新构图
+## 51.30 示例 30：在两次运行之间选择算法
 
 ```cpp
-int value = 0;
-auto input = flow.emplace([&] { value = 10; });
-auto algo  = flow.placeholder().name("algorithm");
-auto out   = flow.emplace([&] { std::cout << value << '\n'; });
-flow.linearize(input, algo, out);
-
-algo.work([&] { value *= 2; });
-executor.corun(flow);                 // 20
-
-algo.work([&] { value += 5; });
-executor.corun(flow);                 // 15
+tfl::Flow flow;
+bool scale = true;
+int value = 2;
+flow.emplace([&] {
+    if (scale) value *= 2;
+    else value += 5;
+});
+executor.corun(flow);
+scale = false;
+executor.corun(flow);
+assert(value == 9);
 ```
 
-适合 A/B 算法、测试替身、运行模式切换；执行期间不要修改正在运行的图。
+`corun` 返回后再更新模式，使两次执行之间的状态交接有明确边界。
 
 ## 51.31 示例 31：完整视觉处理 Pipeline
 
@@ -3379,7 +3311,7 @@ int main() {
 | 05 | Branch |
 | 06 | Jump |
 | 07 | Semaphore |
-| 08 | SubFlow |
+| 08 | 嵌套 Flow 模块与定次执行 |
 | 09 | Pipeline |
 | 10 | Dump |
 | 11 | Flow emplace |
@@ -3410,7 +3342,7 @@ int main() {
 | 36 | `corun` |
 | 37 | no exceptions |
 | 38 | Context and stop |
-| 39 | Observer errors |
+| 39 | Observer 内部错误处理 |
 | 40 | Coroutine / call |
 | 41 | Coroutine fork / join |
 | 42 | External completion / CoroToken / stop |
@@ -3452,7 +3384,7 @@ int main() {
 | 接口族 | 说明 |
 | --- | --- |
 | `placeholder()` | 创建无用户 callable 的结构节点 |
-| `emplace(callable)` | 创建 Basic / Branch / MultiBranch / Jump / MultiJump / Runtime / SubFlow 节点 |
+| `emplace(callable)` | 按 callable 协议创建普通任务、控制流、Runtime、SubFlow 或 Coroutine 节点 |
 | `emplace(graph [, num/predicate])` | 创建 Module |
 | `emplace_object<T>(args...)` | 原地构造对象节点 |
 | `emplace(a,b,...)` | 批量插入并返回 tuple |
@@ -3491,10 +3423,6 @@ remove_predecessor(...);
 remove_successor(...);
 clear_predecessors();
 clear_successors();
-
-// payload
-work(callable_or_graph...);
-work_object<T>(args...);
 
 // 资源和观察
 acquire(semaphore [, count]);
@@ -3536,7 +3464,7 @@ async(task_or_graph, deps...);
 defer_async(task_or_graph, ...);
 defer_async_object<T>(args...);
 
-corun(graph);
+corun(graphs...);
 wait_for_all();
 
 num_workers();
@@ -3627,8 +3555,8 @@ Runtime 增加：
 ```cpp
 silent_async(...);
 async(...);
-run(graph);               // 挂接后立即返回
-corun(graph);             // 独立范围协作等待
+run(graphs...);               // 挂接后立即返回
+corun(graphs...);             // 独立范围协作等待
 cowait();                 // 等当前 Work 下已挂接子任务
 cowait_until(predicate);  // 协作执行直到条件成立
 ```
@@ -3654,8 +3582,8 @@ TaskGroup(Context&);
 
 silent_async(...);
 async(...);
-run(graph);
-corun(graph);
+run(graphs...);
+corun(graphs...);
 cowait();
 
 request_stop(); // 状态查询由执行中的 Context 或外部 CoroToken 提供
@@ -3684,8 +3612,8 @@ name(value);
 
 ```cpp
 struct MyObserver : tfl::TaskObserver {
-    void on_before(tfl::WorkerView) override;
-    void on_after(tfl::WorkerView) override;
+    void on_before(tfl::WorkerView) noexcept override;
+    void on_after(tfl::WorkerView) noexcept override;
 };
 
 struct MyHandler : tfl::WorkerHandler {
@@ -3786,23 +3714,23 @@ auto parent = executor.async([&](tfl::Runtime& rt) {
 
 以下规则汇总任务提交、等待、异常、停止与资源生命周期的边界：
 
-1. **同步执行图**使用 `corun(graph)`；调用返回时指定图已完成。
+1. **同步执行图**使用 `corun(graphs...)`；调用返回时指定图已完成。
 2. **协作等待**使用 `Runtime::cowait()`、`Runtime::cowait_until(pred)`、`TaskGroup::cowait()` 或 `SubFlow::cowait()`；等待期间 Worker 继续执行就绪任务。
 3. **`Context`** 提供执行期的 `worker()`、`executor()`、`stop_requested()`、`type()` 和 `name()`。
 4. **停止继承**沿 parent Topology 链传播；Runtime 与 TaskGroup 派生的任务继承相应父域的停止请求。
 5. **TaskGroup 析构**协作等待且 `noexcept`。观察组内归档异常须显式调用 `cowait()`；读取异步任务结果或异常须调用对应 Future 的 `get()`。
 6. **Runtime / SubFlow 异常边界**由 `ScopedExceptionAnchor` 显式建立，守卫须覆盖派生任务到 `cowait()` 返回的整个范围。
-7. **Semaphore** 重新发布全部 waiter，并对多资源获取执行 all-or-nothing 协议；存在 waiter 时 `reset()` 返回 `false`。
+7. **Semaphore** 重新发布全部 waiter，并对多资源获取执行 逐个扣减、失败回滚协议；存在 waiter 时 `reset()` 返回 `false`。
 8. **共享调度**使用分片 `SharedWorkStack`，接收外部提交和本地队列溢出的工作。
 9. **静态 strong join**通过 `fetch_sub` 记录前驱到达，执行完成后通过 `fetch_add(join_weight)` 恢复静态计数。
-10. **Observer 异常**进入 Work 异常归档流程。异常处理覆盖显式关闭框架异常和编译器禁用异常两种模式。
-11. **对象原地构造**使用 `work_object`、`emplace_object`、`defer_async_object`，借用的对象与数据须覆盖任务执行期。
+10. **Observer** 的前后回调均为 `noexcept`，须在观察者内部处理错误。异常处理覆盖显式关闭框架异常和编译器禁用异常两种模式。
+11. **对象原地构造**使用 `emplace_object`、`defer_async_object`，借用的对象与数据须覆盖任务执行期。
 12. **并行算法模式**通过任务图、Runtime 和 TaskGroup 组合实现；正式公开接口以核心类声明为准。
 13. **协程**使用 `CoroTask`、`Coro` 和 `CoroToken`；同一 Work 内的子调用使用 `call`，独立子 Work 使用 `fork/join`。`join` 完成等待后重抛当前 Work 归档的异常；子 Future 的结果和异常仍通过 `get()` 读取。
 14. **动态依赖**只表达完成先后，不传递结果或异常，也不为后继长期持有前驱强引用；后继读取结果时须按值捕获前驱 Future。
-15. **分配失败**时动态依赖登记会回滚；`Task::work` 的 Payload 替换构造失败后，须重新绑定有效 callable 再执行图。
+15. **分配失败**时动态依赖登记会回滚；创建单个节点失败时，已有图仍可执行。
 16. **停止请求**由 Future、AsyncTask 或 TaskGroup 发出；执行中通过 Context 查询，外部操作通过 CoroToken 查询。停止不会自动唤醒外部挂起。
-17. **Frame 对齐**保证 `alignof(std::max_align_t)`；不应依赖过度对齐的协程帧。
+17. **协程帧对齐**由分配重载决定。仅传尺寸时使用 Promise 的对齐，编译器显式传入帧对齐时使用该值。
 18. **外部回调生命周期**由适配器管理：Token 的弱控制块不拥有 Coro，注销回调须与协程销毁同步。
 
 ---
@@ -3819,8 +3747,8 @@ auto parent = executor.async([&](tfl::Runtime& rt) {
 6. Worker 内等待动态工作优先使用 Runtime/TaskGroup 的协作等待。
 7. Branch 遵守普通 join；Jump 强制激活，二者不是同一种控制流。
 8. Runtime/SubFlow/TaskGroup/Branch/Jump 是回调期借用对象；Coro 可跨挂起存活，但 `worker()` 引用与工作线程绑定，不能跨挂起保存。
-9. Semaphore 多资源获取是 all-or-nothing，拿不到资源的 Work 不阻塞 Worker。
-10. 排查调度问题时沿着 `source -> schedule -> queue/shared -> invoke -> tear-down -> join_counter -> parent slot` 这条链看；协程再检查恢复交接、Token 生命周期和 Frame LIFO。
+9. Semaphore 取得全部资源后才进入任务体，拿不到资源的 Work 不阻塞 Worker。
+10. 排查调度问题时沿着 `source -> schedule -> queue/shared -> invoke -> tear-down -> join_counter -> parent slot` 这条链看。协程还要检查恢复交接、Token 的有效期及帧销毁时机。
 
 ---
 
@@ -3839,6 +3767,7 @@ taskflowlite/core/async_future.hpp
 taskflowlite/core/async_task.hpp
 taskflowlite/core/async_task_object.hpp
 taskflowlite/core/context.hpp
+taskflowlite/core/scoped_exception_anchor.hpp
 taskflowlite/core/runtime.hpp
 taskflowlite/core/subflow.hpp
 taskflowlite/core/task_group.hpp
@@ -3868,7 +3797,10 @@ taskflowlite/core/notifier.hpp
 taskflowlite/core/small_vector.hpp
 taskflowlite/core/object_pool.hpp
 taskflowlite/core/spin_mutex.hpp
-taskflowlite/core/stack.hpp
+taskflowlite/core/block_pool.hpp
+taskflowlite/core/memory_pool.hpp
+taskflowlite/core/size_class.hpp
+taskflowlite/core/system_allocator.hpp
 ```
 
 ---
@@ -3899,15 +3831,16 @@ taskflowlite/core/stack.hpp
 
 # 58. Coroutine：完整使用、内部交接与安全边界
 
-本章结合 `coro.hpp`、`coro_task.hpp`、`coro_awaiter.hpp`、`coro_token.hpp`、`stack.hpp`、[协程指南](coroutines.md)和示例 40–42，说明协程的公开接口、调度交接与生命周期约束。
+本章结合示例 40–42，说明协程的公开接口、调度交接与生命周期约束。简明用法见[协程指南](coroutines.md)。
 
-## 58.1 四条执行路径必须区分
+## 58.1 协程操作与恢复路径
 
 | 操作 | 子任务属于哪个 Work | `co_await` 返回时代表什么 | 结果/异常在哪观察 |
 | --- | --- | --- | --- |
 | `co_await coro.call(callable)` | 与父协程同一个 Work、Coro、Topology | 子协程执行到 `co_return`，对称转移回父协程 | 当前 `co_await` 返回值或抛异常 |
 | `co_await coro.fork(callable, deps...)` | 新的子 Work、子 Topology | **子任务已提交**，不表示执行结束 | 返回 `AsyncFuture<R>`，在安全等待后 `get()` |
 | `co_await coro.silent_fork(callable)` | 新的子 Work、子 Topology | 子 Work 已提交；不返回 Future | 框架异常锚点；不提供结果句柄 |
+| `co_await coro.run(left, right)` | 本批图共用独立锚点 | 所有指定图已完成 | 在恢复点重抛本批异常 |
 | `co_await coro.join()` | 不创建新 Work | 已挂接到本父 Work 的子工作全部完成 | 不消费结果，也不自动调用子 Future 的 `get()` |
 | `co_await external_operation` | 当前协程 Work | 外部操作按 Token 协议完成并恢复当前协程 | 自定义 `await_resume()` 的结果或异常 |
 
@@ -3916,6 +3849,7 @@ taskflowlite/core/stack.hpp
 flowchart TD
     P[Coroutine Work / Coro] --> C[call: same Work, symmetric transfer]
     P --> F[fork: new child Work + AsyncFuture]
+    P --> G[run: wait for disjoint graphs]
     P --> J[join: wait child completion]
     P --> X[external operation]
     X --> T[CoroToken: resume request]
@@ -3958,7 +3892,20 @@ auto result = executor.async([](tfl::Coro& coro) -> tfl::CoroTask<int> {
 
 `Coro::call()` 保存衰减后的 callable，**延迟到 `await_suspend` 时创建子 Coroutine Frame**，自动传入当前 `Coro&`；子帧保存父句柄 continuation，并通过对称转移进入子协程。子任务完成到 `final_suspend` 时，转回父句柄；父侧 `await_resume()` 读取结果或传播异常，随后回收子帧。`CallOperation` 可以顺序多次 `co_await`，不允许同一个操作并发等待。
 
-`call` 不增生新的 Work 或线程池调度任务；如果希望独立并行子 Work，应使用 `fork()`。子帧回收遵守当前 `Stacklet` 的 **LIFO（后进先出）** 约束。
+需要独立调度的子 Work 时使用 `fork()`。父协程可以先派生多个任务，再通过 `join()` 等待完成。
+
+### 通过 `run` 等待独立的一批图
+
+```cpp
+auto result = executor.async([&](tfl::Coro& coro) -> tfl::CoroTask<void> {
+    auto batch = coro.run(left, right);
+    co_await batch;
+    co_await batch;  // 顺序重用
+});
+result.get();
+```
+
+等待时才启动图。操作借用可变左值、拥有右值持有者；每次等待期间图及其嵌套模块不可与其他活跃执行重叠。局部锚点只等待这批图，捕获其异常后可以继续执行。默认继承停止请求，也可使用 `run<false>`；复用操作会保留锚点的停止标志。
 
 ## 58.4 `fork` / `silent_fork`：启动时机及依赖
 
@@ -3982,16 +3929,15 @@ auto answer = executor.async([](tfl::Coro& coro) -> tfl::CoroTask<int> {
 
 动态依赖只建立完成边，不传递结果或异常，也不为后继长期保留前驱强引用。子后继需要结果时必须按值捕获前驱 Future。
 
-**当前接口限制**：`Coro::fork(..., AsyncTask<R>)` 直接实例化存在私有成员访问编译问题；应先把已启动的 `AsyncTask<R>` 转换为公开 `AsyncFuture<R>`，再作为依赖传入：
+`Coro::fork` 可直接接收已启动或完成的 `AsyncTask<R>`。Idle 前驱会在提交时报告错误。
 
 ```cpp
 auto deferred = executor.defer_async([] { return 21; });
 deferred.start();
-tfl::AsyncFuture<int> dependency = deferred;
-auto result = executor.async([dependency](tfl::Coro& coro) -> tfl::CoroTask<int> {
-    auto child = co_await coro.fork([dependency] {
-        return dependency.get() * 2;
-    }, dependency);
+auto result = executor.async([deferred](tfl::Coro& coro) -> tfl::CoroTask<int> {
+    auto child = co_await coro.fork([deferred] {
+        return deferred.get() * 2;
+    }, deferred);
     co_await coro.join();
     co_return child.get();
 });
@@ -4120,25 +4066,27 @@ int main() {
 
 `request_stop()` 是协作式请求，不会自动完成外部 I/O，不会强制唤醒已挂起协程。操作持有者需要取消或完成 I/O，再按协议触发本次有效 Token 的恢复，协程中的清理代码才能继续执行。`Coro::worker()` 表示本次执行 Worker；跨挂起点可能换 Worker，不能保存该 Worker 引用，也不能让绑定线程的 TaskGroup/ScopedExceptionAnchor 跨挂起持有。
 
-## 58.10 Stacklet：Frame 分配、对齐与 LIFO 回收
+## 58.10 协程帧的分配、对齐与归还
 
 ```mermaid
-%% diagram-id: stack
+%% diagram-id: frame_storage
 flowchart LR
-    W[Worker Stack cache] -->|acquire| R[Root Stacklet]
-    R -->|full: push| N[Next Stacklet]
-    N -->|LIFO pop| W
-    R -->|root reset| W
-    W -->|large empty segment| X[free]
+    P[Promise allocation] --> G[default_memory_pool]
+    G -->|pool enabled| M[MemoryPool]
+    G -->|pool disabled| S[SystemAllocator]
+    M -->|size class and supported alignment| B[BlockPool bucket]
+    M -->|large or over-aligned| S
 ```
 
-当前 `Stacklet` 持有同一块 malloc 内存中的段头与用户存储区，默认**总段大小 4096 字节**；总大小始终按不小于该值的 2 次幂增长。每次帧分配向上推进栈指针，释放时回退到最近一次分配地址，必须保持 LIFO。Coro 优先在活动栈段分配；空间不足时从当前 Worker 的 `Stack` 缓存取新段或新建。扩展段退空后归还 Worker，根段由 `_reset()` 回收；默认大小段可缓存复用，大段直接释放。
+`CoroTask<R>::promise_type::operator new(size)` 通过 `default_memory_pool.allocate(size, alignof(promise_type))` 申请原始存储。Promise 构造函数另行从协程实参中找到 `Coro&`，供后续等待和恢复使用。
 
-`CoroTask<R>::promise_type::operator new(size, Args&...)` 从协程参数里查找 `Coro&`，申请额外 `FrameHeader` 保存 `Coro*`；`operator delete` 根据头部回到同一 Coro 的最后一次分配。**当前实现保证的对齐仅为 `Stacklet::alignment == alignof(std::max_align_t)`**，并非已实现任意 `alignas(64)` 等过度对齐 Frame 的通用分配契约。使用依赖过度对齐的协程对象前，必须先修正源码中 aligned allocation 的成对 `new/delete` 及回退计算，并做编译器、Sanitizer 回归；本手册不把未实现能力写成已支持。
+编译器调用带 `std::align_val_t` 的重载时，分配和归还均使用传入的对齐值。如果跨挂起点保存的局部对象需要高于默认值和 Promise 的对齐，而编译器只传帧大小，可让帧持有指向独立过对齐存储的指针。
 
-对子 `call`，帧在父协程恢复取结果后立即回收；对独立 `fork`，每个子 Work 有自己的 Coro/帧与执行生命周期。**Worker 的缓存只由当前 Worker 独占访问**，但 Coro 恢复可以换 Worker，因此 Frame 释放应由当前合法执行该 Coro 的 Worker 完成，而不是从外部 Token 线程直接销毁。
+帧销毁时，带尺寸的 `operator delete` 按匹配的尺寸和对齐归还原始存储。分配和销毁可发生在不同 Worker 上。外部操作通过 `CoroToken` 请求恢复，帧的销毁由框架管理。
 
 ## 58.11 常见错误速查与最小回归矩阵
+
+`Coro::ForkOperation` 的约束构造函数在类内定义。编译器版本与对象模块重载的兼容性记录见 [Core 兼容性与边界检查](core-review.md)。
 
 | 错误用法 | 问题与处理 |
 | --- | --- |
@@ -4148,20 +4096,20 @@ flowchart LR
 | 只调用 `request_stop()` 等待外部 I/O | 停止不代表完成/恢复，操作适配器必须通知有效 Token |
 | 在外部线程调用标准 `coroutine_handle.resume()` | 绕过调度和唯一恢复权；只能使用 `CoroToken::resume()` |
 | 认为 `weak_ptr` 自动解决并发销毁 | 弱控制块不拥有 Coro；同步注销/完成外部回调 |
-| `co_await coro.fork(callable, deferred)` | 当前需先将已启动的 `AsyncTask` 转换为 `AsyncFuture` |
+| `co_await coro.fork(callable, deferred)` | 先启动 deferred，再直接传入；需要结果时按值捕获句柄 |
 | 保存 `coro.worker()` 跨 `co_await` | 恢复线程可能改变，应在每次执行段重新获取 Worker |
-| 过度对齐 Frame 直接进入 Stacklet | 只保证 `max_align_t`，不能假设 aligned-new 自动受支持 |
+| 跨挂起点保存过对齐的局部对象 | 确认编译器传递的帧对齐能够满足该对象，或使用独立的过对齐存储 |
 
-建议至少覆盖：单/多 Worker 顺序 `call`、结果/异常、顺序复用；`fork/join` 与前驱完成依赖；注册期间提前通知、重复通知、Token 失效；请求停止与外部完成交错；Frame LIFO、大小溢出和对齐；无异常构建，以及 ASan/TSan。仓库已有 `test/test_coro.cpp`、`test/test_coro_awaiter.cpp`、`test/test_stack.cpp` 与 `test/no_exceptions.cpp` 作为对应回归入口。
+协程回归覆盖单 Worker 和多 Worker 下的 `call`、`fork/join`、依赖、结果与异常、帧对齐和回收。外部等待用例覆盖提前通知、重复通知、停止和 Token 失效。[协程测试](../test/test_coro.cpp) · [外部等待测试](../test/test_coro_awaiter.cpp) · [内存池测试](../test/test_memory_pool.cpp) · [禁用异常测试](../test/no_exceptions.cpp)
 
-**源码定位**：[coro.hpp](https://github.com/wicyn/taskflowlite/blob/main/taskflowlite/core/coro.hpp) · [coro_task.hpp](https://github.com/wicyn/taskflowlite/blob/main/taskflowlite/core/coro_task.hpp) · [coro_awaiter.hpp](https://github.com/wicyn/taskflowlite/blob/main/taskflowlite/core/coro_awaiter.hpp) · [coro_token.hpp](https://github.com/wicyn/taskflowlite/blob/main/taskflowlite/core/coro_token.hpp) · [stack.hpp](https://github.com/wicyn/taskflowlite/blob/main/taskflowlite/core/stack.hpp)。完整示例：[40 call](https://github.com/wicyn/taskflowlite/blob/main/examples/40_coroutine.cpp) · [41 fork/join](https://github.com/wicyn/taskflowlite/blob/main/examples/41_coroutine_fork.cpp) · [42 外部恢复](https://github.com/wicyn/taskflowlite/blob/main/examples/42_coroutine_external.cpp)。
+相关实现与完整示例见 [Coro](../taskflowlite/core/coro.hpp) · [Promise](../taskflowlite/core/coro_task.hpp) · [Awaiter](../taskflowlite/core/coro_awaiter.hpp) · [Token](../taskflowlite/core/coro_token.hpp) · [40 call](../examples/40_coroutine.cpp) · [41 fork/join](../examples/41_coroutine_fork.cpp) · [42 外部恢复](../examples/42_coroutine_external.cpp)。
 
 
 ---
 
 ## 附录 A / 一个较完整的组合示例
 
-下面把静态图、Semaphore、Runtime、TaskGroup、异步结果和停止放在同一个示例里。
+下面的示例在静态图中使用 Semaphore 限流，通过 Runtime 和 TaskGroup 派生任务、等待并读取异步结果。
 
 ```cpp
 #include <taskflowlite/taskflowlite.hpp>
@@ -4234,7 +4182,7 @@ int main() {
 | 立即异步计算 | `Executor::async` |
 | 先配置再启动 | `defer_async + AsyncTask::start` |
 | 不关心结果 | `silent_async` |
-| 同步执行一个图 | `Executor::corun` |
+| 同步执行一批互不重叠的图 | `Executor::corun` |
 | Worker 内动态产生任务 | `Runtime` |
 | Worker 内动态构图 | `SubFlow` |
 | 一组动态任务要局部等待/停止 | `TaskGroup` |
@@ -4244,6 +4192,6 @@ int main() {
 | 限制稀缺资源并发 | `Semaphore` |
 | 跟踪任务执行 | `TaskObserver` |
 | 设置线程名/亲和性 | `WorkerHandler` |
-| 查看任务结构 | `dump(D2)` |
+| 查看任务结构 | `flow.dump()` 返回 D2 文本 |
 
 </div>

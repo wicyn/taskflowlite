@@ -12,7 +12,16 @@ find_dependency(Threads)
 # ==============================================================================
 # 包含实际的 Targets 文件
 # ==============================================================================
-include("${CMAKE_CURRENT_LIST_DIR}/TaskflowLiteTargets.cmake")
+if(NOT TARGET TaskflowLite::taskflowlite)
+    include("${CMAKE_CURRENT_LIST_DIR}/TaskflowLiteTargets.cmake")
+    include("${CMAKE_CURRENT_LIST_DIR}/TflAtomic.cmake")
+    tfl_find_atomic_library(_tfl_consumer_atomic)
+    if(_tfl_consumer_atomic)
+        set_property(TARGET TaskflowLite::taskflowlite APPEND PROPERTY
+            INTERFACE_LINK_LIBRARIES "${_tfl_consumer_atomic}")
+    endif()
+    unset(_tfl_consumer_atomic)
+endif()
 
 # 检查所有请求的组件是否都已找到
 check_required_components(TaskflowLite)

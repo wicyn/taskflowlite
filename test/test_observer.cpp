@@ -6,7 +6,7 @@
 ///   - TaskObserver::on_after(WorkerView)         任务执行后回调
 ///   - Task::register_observer<T>(args...)        注册（返回 shared_ptr）
 ///   - Task::unregister_observer(ptr)             取消注册
-///   - AsyncTask<> 同样支持注册
+///   - AsyncTask<void> 同样支持注册
 ///
 /// 关键不变量：
 ///   1. on_before 在每次任务调用前同步执行；
@@ -32,46 +32,54 @@ struct CountingObserver : tfl::TaskObserver {
 }  // namespace
 
 namespace {
-struct ThrowingObserver : tfl::TaskObserver {
-    bool before_failure, after_failure;
-    ThrowingObserver(bool before, bool after) : before_failure(before), after_failure(after) {}
-    void on_before(tfl::WorkerView) override {
-        if (before_failure) throw std::runtime_error("observer before");
+struct DiagnosticObserver final : tfl::TaskObserver {
+    bool fail_before;
+    std::exception_ptr error;
+    explicit DiagnosticObserver(bool before) : fail_before(before) {}
+
+    void record(bool before) noexcept {
+        if (before == fail_before) {
+            try { throw std::runtime_error(before ? "observer before" : "observer after"); }
+            catch (...) { error = std::current_exception(); }
+        }
     }
-    void on_after(tfl::WorkerView) override {
-        if (after_failure) throw std::runtime_error("observer after");
-    }
+    void on_before(tfl::WorkerView) noexcept override { record(true); }
+    void on_after(tfl::WorkerView) noexcept override { record(false); }
 };
 }
 
-TEST_CASE("Observer: callback exceptions preserve notifications and reach the result", "[observer][exception]") {
+TEST_CASE("Observer: diagnostic errors stay local and callable errors reach the result", "[observer][exception]") {
     TestEnv env(2);
-    const bool before_failure = GENERATE(false, true);
+    const bool before = GENERATE(false, true);
     const bool deferred = GENERATE(false, true);
+    const bool fail_task = GENERATE(false, true);
     int calls = 0;
-    auto verify = [&](auto& task, auto&& run) {
-        auto throwing = task.template register_observer<ThrowingObserver>(before_failure, !before_failure);
+    auto body = [&] {
+        ++calls;
+        if (fail_task) throw std::runtime_error("task error");
+    };
+    auto verify = [&](auto& task, auto run) {
+        auto diagnostic = task.template register_observer<DiagnosticObserver>(before);
         auto counting = task.template register_observer<CountingObserver>();
-        bool caught = false;
-        try { run(); }
-        catch (const std::runtime_error& error) {
-            caught = std::string(error.what()) == (before_failure ? "observer before" : "observer after");
-        }
-        REQUIRE(caught);
+        if (fail_task) { REQUIRE_THROWS_WITH(run(), "task error"); }
+        else { REQUIRE_NOTHROW(run()); }
+        REQUIRE(diagnostic->error);
+        REQUIRE_THROWS_WITH(std::rethrow_exception(diagnostic->error),
+                            before ? "observer before" : "observer after");
         REQUIRE(calls == 1);
         REQUIRE(counting->before == 1);
         REQUIRE(counting->after == 1);
     };
     if (deferred) {
-        auto task = env.executor.defer_async([&] { ++calls; });
+        auto task = env.executor.defer_async(body);
         verify(task, [&] { task.start().get(); });
     } else {
         tfl::Flow flow;
-        auto task = flow.emplace([&] { ++calls; });
+        auto task = flow.emplace(body);
         int successors = 0;
         task.precede(flow.emplace([&] { ++successors; }));
         verify(task, [&] { env.executor.corun(flow); });
-        REQUIRE(successors == 0);
+        REQUIRE(successors == (fail_task ? 0 : 1));
     }
     REQUIRE(env.executor.async([] { return 42; }).get() == 42);
 }
@@ -167,12 +175,12 @@ TEST_CASE("Observer: no longer called after unregister", "[observer][unregister]
 }
 
 // ============================================================================
-// SECTION 4: 在 AsyncTask<> 上注册 observer
+// SECTION 4: 在 AsyncTask<void> 上注册 observer
 // ============================================================================
 
 /// @section async-task-registration
-/// @test [observer][async] AsyncTask<> 可在 start 前注册 observer。
-TEST_CASE("Observer: AsyncTask<> registration", "[observer][async]") {
+/// @test [observer][async] AsyncTask<void> 可在 start 前注册 observer。
+TEST_CASE("Observer: AsyncTask<void> registration", "[observer][async]") {
     TestEnv env;
 
     auto t = env.executor.defer_async([] {});
@@ -184,11 +192,11 @@ TEST_CASE("Observer: AsyncTask<> registration", "[observer][async]") {
 }
 
 // ============================================================================
-// 第 5 节: Observer + Subflow 交互
+// 第 5 节: Observer + Module 交互
 // ============================================================================
 
-/// @test [observer][subflow] Subflow 内任务触发 observer
-TEST_CASE("Observer: observer on Subflow tasks fires correctly", "[observer][subflow]") {
+/// @test [observer][subflow] Module 内任务触发 observer
+TEST_CASE("Observer: observer on Module tasks fires correctly", "[observer][subflow]") {
     TestEnv env;
 
     tfl::Flow inner;
@@ -200,13 +208,13 @@ TEST_CASE("Observer: observer on Subflow tasks fires correctly", "[observer][sub
 
     env.executor.async(outer).wait();
 
-    // Subflow 默认执行一次
+    // Module 默认执行一次
     REQUIRE(obs->before.load() == 1);
     REQUIRE(obs->after.load() == 1);
 }
 
-/// @test [observer][subflow][repeat] Subflow repeat 触发 observer N 次
-TEST_CASE("Observer: Subflow repeat triggers observer N times", "[observer][subflow][repeat]") {
+/// @test [observer][subflow][repeat] Module repeat 触发 observer N 次
+TEST_CASE("Observer: Module repeat triggers observer N times", "[observer][subflow][repeat]") {
     TestEnv env;
     constexpr int kRepeats = 5;
 
@@ -237,9 +245,7 @@ TEST_CASE("Observer: concurrent tasks each with own observer", "[observer][concu
     observers.reserve(N);
 
     for (int i = 0; i < N; ++i) {
-        auto t = flow.emplace([] {
-            for (volatile int k = 0; k < 10; ++k) {}
-        });
+        auto t = flow.emplace([] {});
         observers.push_back(t.register_observer<CountingObserver>());
     }
 

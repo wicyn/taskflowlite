@@ -2,15 +2,21 @@
 /// @brief 演示 Branch（单目标条件路由）与 MultiBranch（多目标广播路由）。
 ///   覆盖 select(index)、operator()、select_if、select_all、unselect 等 API。
 
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <iostream>
 #include <random>
 #include <syncstream>
 
-int main() {
+static int run_example() {
     std::osyncstream(std::cout) << "=== Example 05: Branch & MultiBranch ===\n\n";
 
     tfl::Executor executor(4);
+    int completed = 0;
+    auto on_end = [&completed] {
+        ++completed;
+        std::osyncstream(std::cout) << "  [End]\n";
+    };
 
     // ================================================================
     // Part 1: Branch -- select(index) 单目标条件路由
@@ -36,16 +42,13 @@ int main() {
             auto path0 = flow.emplace([] { std::osyncstream(std::cout) << "    -> Path 0\n"; });
             auto path1 = flow.emplace([] { std::osyncstream(std::cout) << "    -> Path 1\n"; });
             auto path2 = flow.emplace([] { std::osyncstream(std::cout) << "    -> Path 2\n"; });
-            auto end   = flow.emplace([] { std::osyncstream(std::cout) << "  [End]\n"; });
 
             start.precede(branch);
             branch.precede(path0, path1, path2);
-            path0.precede(end);
-            path1.precede(end);
-            path2.precede(end);
 
             std::osyncstream(std::cout) << "\n  Run #" << i + 1 << ":\n";
-            executor.async(flow).wait();
+            // 互斥路径结束后，由图的完成回调收尾。
+            executor.async(flow, on_end).get();
         }
     }
 
@@ -67,15 +70,11 @@ int main() {
         auto path0 = flow.emplace([] { std::osyncstream(std::cout) << "    -> Path 0 (should NOT run)\n"; });
         auto path1 = flow.emplace([] { std::osyncstream(std::cout) << "    -> Path 1 (should NOT run)\n"; });
         auto path2 = flow.emplace([] { std::osyncstream(std::cout) << "    -> Path 2 (should run)\n"; });
-        auto end   = flow.emplace([] { std::osyncstream(std::cout) << "  [End]\n"; });
 
         start.precede(branch);
         branch.precede(path0, path1, path2);
-        path0.precede(end);
-        path1.precede(end);
-        path2.precede(end);
 
-        executor.async(flow).wait();
+        executor.async(flow, on_end).get();
     }
 
     // ================================================================
@@ -98,7 +97,6 @@ int main() {
         auto path0 = flow.emplace([] { std::osyncstream(std::cout) << "    -> decoy (should NOT run)\n"; });
         auto path1 = flow.emplace([] { std::osyncstream(std::cout) << "    -> target (should run)\n"; });
         auto path2 = flow.emplace([] { std::osyncstream(std::cout) << "    -> decoy2 (should NOT run)\n"; });
-        auto end   = flow.emplace([] { std::osyncstream(std::cout) << "  [End]\n"; });
 
         path0.name("decoy");
         path1.name("target");
@@ -106,11 +104,8 @@ int main() {
 
         start.precede(branch);
         branch.precede(path0, path1, path2);
-        path0.precede(end);
-        path1.precede(end);
-        path2.precede(end);
 
-        executor.async(flow).wait();
+        executor.async(flow, on_end).get();
     }
 
     // ================================================================
@@ -136,9 +131,8 @@ int main() {
 
         start.precede(mb1);
         mb1.precede(a0, a1, a2);
-        a0.precede(mid);
-        a1.precede(mid);
-        a2.precede(mid);
+        // 普通汇合要等齐全部强前驱，这一阶段只运行 A0 和 A2。
+        mid.succeed(a0, a2);
 
         // 方式 2: operator() 多索引
         auto mb2 = flow.emplace([](tfl::MultiBranch& mb) {
@@ -153,30 +147,25 @@ int main() {
 
         mid.precede(mb2);
         mb2.precede(b0, b1, b2);
-        b0.precede(mid2);
-        b1.precede(mid2);
-        b2.precede(mid2);
+        mid2.succeed(b0, b1);
 
-        // 方式 3: operator() 选择 0 和 2
+        // 方式 3: 全选后撤销 1 和 3
         auto mb3 = flow.emplace([](tfl::MultiBranch& mb) {
-            std::osyncstream(std::cout) << "  [MB] mb(0, 2) -- select 0 and 2\n";
-            mb(0, 2);
+            std::osyncstream(std::cout) << "  [MB] select_all().unselect(1, 3) -- keep 0 and 2\n";
+            mb.select_all().unselect(1, 3);
         });
 
         auto c0 = flow.emplace([] { std::osyncstream(std::cout) << "    -> C0 (should run)\n"; });
         auto c1 = flow.emplace([] { std::osyncstream(std::cout) << "    -> C1 (should NOT run)\n"; });
         auto c2 = flow.emplace([] { std::osyncstream(std::cout) << "    -> C2 (should run)\n"; });
         auto c3 = flow.emplace([] { std::osyncstream(std::cout) << "    -> C3 (should NOT run)\n"; });
-        auto end = flow.emplace([] { std::osyncstream(std::cout) << "  [End]\n"; });
+        auto end = flow.emplace(on_end);
 
         mid2.precede(mb3);
         mb3.precede(c0, c1, c2, c3);
-        c0.precede(end);
-        c1.precede(end);
-        c2.precede(end);
-        c3.precede(end);
+        end.succeed(c0, c2);
 
-        executor.async(flow).wait();
+        executor.async(flow).get();
     }
 
     // ================================================================
@@ -198,7 +187,7 @@ int main() {
             auto d0 = flow.emplace([] { std::osyncstream(std::cout) << "    -> D0 (should run)\n"; });
             auto d1 = flow.emplace([] { std::osyncstream(std::cout) << "    -> D1 (should run)\n"; });
             auto d2 = flow.emplace([] { std::osyncstream(std::cout) << "    -> D2 (should run)\n"; });
-            auto end = flow.emplace([] { std::osyncstream(std::cout) << "  [End]\n"; });
+            auto end = flow.emplace(on_end);
 
             start.precede(mb);
             mb.precede(d0, d1, d2);
@@ -206,7 +195,7 @@ int main() {
             d1.precede(end);
             d2.precede(end);
 
-            executor.async(flow).wait();
+            executor.async(flow).get();
         }
 
         // select_if 谓词筛选
@@ -224,7 +213,6 @@ int main() {
             auto e0 = flow.emplace([] { std::osyncstream(std::cout) << "    -> ok_alpha (should run)\n"; });
             auto e1 = flow.emplace([] { std::osyncstream(std::cout) << "    -> skip_beta (should NOT run)\n"; });
             auto e2 = flow.emplace([] { std::osyncstream(std::cout) << "    -> ok_gamma (should run)\n"; });
-            auto end = flow.emplace([] { std::osyncstream(std::cout) << "  [End]\n"; });
 
             e0.name("ok_alpha");
             e1.name("skip_beta");
@@ -232,13 +220,14 @@ int main() {
 
             start.precede(mb);
             mb.precede(e0, e1, e2);
-            e0.precede(end);
-            e1.precede(end);
-            e2.precede(end);
 
-            executor.async(flow).wait();
+            executor.async(flow, on_end).get();
         }
     }
 
-    return 0;
+    return completed == 8 ? 0 : 1;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

@@ -2,14 +2,20 @@
 /// @brief 演示 Jump（单目标无条件跳转/重试）与 MultiJump（多目标强制调度）。
 ///   覆盖 select、operator()、select_if、select_all、unselect 及复合场景。
 
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <iostream>
 #include <syncstream>
 
-int main() {
+static int run_example() {
     std::osyncstream(std::cout) << "=== Example 06: Jump & MultiJump ===\n\n";
 
     tfl::Executor executor(4);
+    int completed = 0;
+    auto on_end = [&completed] {
+        ++completed;
+        std::osyncstream(std::cout) << "  [End]\n";
+    };
 
     // ================================================================
     // Part 1: Jump -- 重试循环（select 方式）
@@ -34,11 +40,13 @@ int main() {
                 std::osyncstream(std::cout) << "  [Check] Failed, jump back to Process (select(0))\n";
                 jmp.select(0);
             } else {
+                jmp.select(1);
                 std::osyncstream(std::cout) << "  [Check] Passed!\n";
             }
         });
 
-        auto success = flow.emplace([] {
+        auto success = flow.emplace([&completed] {
+            ++completed;
             std::osyncstream(std::cout) << "  [Success] Operation succeeded!\n";
         });
 
@@ -46,7 +54,7 @@ int main() {
         process.precede(check);
         check.precede(process, success);
 
-        executor.async(flow).wait();
+        executor.async(flow).get();
     }
 
     // ================================================================
@@ -72,11 +80,13 @@ int main() {
                 std::osyncstream(std::cout) << "  [Gate] jmp(0) -- jump back to Work\n";
                 jmp(0);
             } else {
-                std::osyncstream(std::cout) << "  [Gate] No jump, follow normal path\n";
+                jmp(1);
+                std::osyncstream(std::cout) << "  [Gate] jmp(1) -- finish\n";
             }
         });
 
-        auto done = flow.emplace([] {
+        auto done = flow.emplace([&completed] {
+            ++completed;
             std::osyncstream(std::cout) << "  [Done]\n";
         });
 
@@ -84,7 +94,7 @@ int main() {
         work.precede(gate);
         gate.precede(work, done);
 
-        executor.async(flow).wait();
+        executor.async(flow).get();
     }
 
     // ================================================================
@@ -112,21 +122,24 @@ int main() {
                     return tv.name() == "retry";
                 });
             } else {
-                std::osyncstream(std::cout) << "  [Decide] Condition met, no jump\n";
+                std::osyncstream(std::cout) << "  [Decide] select_if: jump to 'finish'\n";
+                jmp.select_if([](tfl::TaskView tv) { return tv.name() == "finish"; });
             }
         });
 
-        auto finish = flow.emplace([] {
+        auto finish = flow.emplace([&completed] {
+            ++completed;
             std::osyncstream(std::cout) << "  [Finish] Done!\n";
         });
 
         step.name("retry");
+        finish.name("finish");
 
         start.precede(step);
         step.precede(decide);
         decide.precede(step, finish);
 
-        executor.async(flow).wait();
+        executor.async(flow).get();
     }
 
     // ================================================================
@@ -154,9 +167,8 @@ int main() {
 
         start.precede(mj1);
         mj1.precede(target0, target1, target2);
-        target0.precede(mid);
-        target1.precede(mid);
-        target2.precede(mid);
+        // 普通汇合只连接本阶段选中的两个目标。
+        mid.succeed(target0, target2);
 
         // 方式 2: operator() 多索引
         auto mj2 = flow.emplace([](tfl::MultiJump& mj) {
@@ -171,30 +183,26 @@ int main() {
 
         mid.precede(mj2);
         mj2.precede(u0, u1, u2);
-        u0.precede(mid2);
-        u1.precede(mid2);
-        u2.precede(mid2);
+        mid2.succeed(u0, u2);
 
-        // 方式 3: operator() 选择 0 和 2
+        // 方式 3: 通过单索引代理逐个添加目标
         auto mj3 = flow.emplace([](tfl::MultiJump& mj) {
-            std::osyncstream(std::cout) << "  [MJ] mj(0, 2) -- select 0 and 2\n";
-            mj(0, 2);
+            std::osyncstream(std::cout) << "  [MJ] select targets 0 and 2 by subscript\n";
+            mj[0] = true;
+            mj[2] = true;
         });
 
         auto v0 = flow.emplace([] { std::osyncstream(std::cout) << "    -> V0 (should run)\n"; });
         auto v1 = flow.emplace([] { std::osyncstream(std::cout) << "    -> V1 (should NOT run)\n"; });
         auto v2 = flow.emplace([] { std::osyncstream(std::cout) << "    -> V2 (should run)\n"; });
         auto v3 = flow.emplace([] { std::osyncstream(std::cout) << "    -> V3 (should NOT run)\n"; });
-        auto end = flow.emplace([] { std::osyncstream(std::cout) << "  [End]\n"; });
+        auto end = flow.emplace(on_end);
 
         mid2.precede(mj3);
         mj3.precede(v0, v1, v2, v3);
-        v0.precede(end);
-        v1.precede(end);
-        v2.precede(end);
-        v3.precede(end);
+        end.succeed(v0, v2);
 
-        executor.async(flow).wait();
+        executor.async(flow).get();
     }
 
     // ================================================================
@@ -216,7 +224,7 @@ int main() {
             auto w0 = flow.emplace([] { std::osyncstream(std::cout) << "    -> W0 (should run)\n"; });
             auto w1 = flow.emplace([] { std::osyncstream(std::cout) << "    -> W1 (should run)\n"; });
             auto w2 = flow.emplace([] { std::osyncstream(std::cout) << "    -> W2 (should run)\n"; });
-            auto end = flow.emplace([] { std::osyncstream(std::cout) << "  [End]\n"; });
+            auto end = flow.emplace(on_end);
 
             start.precede(mj);
             mj.precede(w0, w1, w2);
@@ -224,7 +232,7 @@ int main() {
             w1.precede(end);
             w2.precede(end);
 
-            executor.async(flow).wait();
+            executor.async(flow).get();
         }
 
         // select_if 谓词筛选
@@ -242,7 +250,6 @@ int main() {
             auto x0 = flow.emplace([] { std::osyncstream(std::cout) << "    -> hot_alpha (should run)\n"; });
             auto x1 = flow.emplace([] { std::osyncstream(std::cout) << "    -> cold_beta (should NOT run)\n"; });
             auto x2 = flow.emplace([] { std::osyncstream(std::cout) << "    -> hot_gamma (should run)\n"; });
-            auto end = flow.emplace([] { std::osyncstream(std::cout) << "  [End]\n"; });
 
             x0.name("hot_alpha");
             x1.name("cold_beta");
@@ -250,11 +257,8 @@ int main() {
 
             start.precede(mj);
             mj.precede(x0, x1, x2);
-            x0.precede(end);
-            x1.precede(end);
-            x2.precede(end);
 
-            executor.async(flow).wait();
+            executor.async(flow, on_end).get();
         }
     }
 
@@ -277,16 +281,18 @@ int main() {
         auto y0 = flow.emplace([] { std::osyncstream(std::cout) << "    -> Y0 (should run)\n"; });
         auto y1 = flow.emplace([] { std::osyncstream(std::cout) << "    -> Y1 (should NOT run)\n"; });
         auto y2 = flow.emplace([] { std::osyncstream(std::cout) << "    -> Y2 (should run)\n"; });
-        auto end = flow.emplace([] { std::osyncstream(std::cout) << "  [End]\n"; });
+        auto end = flow.emplace(on_end);
 
         start.precede(mj);
         mj.precede(y0, y1, y2);
-        y0.precede(end);
-        y1.precede(end);
-        y2.precede(end);
+        end.succeed(y0, y2);
 
-        executor.async(flow).wait();
+        executor.async(flow).get();
     }
 
-    return 0;
+    return completed == 7 ? 0 : 1;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

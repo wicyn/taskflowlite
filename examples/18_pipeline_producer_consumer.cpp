@@ -1,8 +1,9 @@
 ﻿/// @file 18_pipeline_producer_consumer.cpp
 /// @brief 演示多阶段流水线：生产→处理→消费，各阶段间通过 DAG 依赖 + Semaphore 限流。
 ///
-/// 构建: g++ -std=c++23 -O2 -pthread 18_pipeline_producer_consumer.cpp -o 18_pipeline_producer_consumer
+/// 构建: g++ -std=c++20 -O2 -pthread 18_pipeline_producer_consumer.cpp -o 18_pipeline_producer_consumer -latomic
 
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <iostream>
 #include <vector>
@@ -45,7 +46,7 @@ private:
     std::condition_variable m_not_full;
 };
 
-int main() {
+static int run_example() {
     std::osyncstream(std::cout) << "=== Example 18: Pipeline (Producer-Consumer) ===\n\n";
 
     tfl::Executor executor(4);
@@ -123,7 +124,7 @@ int main() {
         //      Batch0/S3 可以和 Batch1/S2、Batch2/S1 同时跑。
     }
 
-    executor.async(pipeline).wait();
+    executor.async(pipeline).get();
 
     std::osyncstream(std::cout) << "\n--- Pipeline Results ---\n";
     std::osyncstream(std::cout) << "Total produced:  " << total_produced.load() << "\n";
@@ -131,4 +132,8 @@ int main() {
     std::osyncstream(std::cout) << "Total consumed:  " << total_consumed.load() << "\n";
 
     return 0;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

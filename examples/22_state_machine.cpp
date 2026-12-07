@@ -1,4 +1,4 @@
-﻿/// @file 16_state_machine.cpp
+﻿/// @file 22_state_machine.cpp
 /// @brief 演示用 Jump 实现复杂的有限状态机（订单处理流程）。
 ///
 /// 状态机拓扑（自环 / 跨状态跳转 / 终态汇聚）：
@@ -29,21 +29,22 @@
 ///        └────────────┘
 ///
 /// 关键点：
-///   - Jump 是表达 "状态机迁移" 的合适工具，因为它直接 store(0) 重置后继
-///     的 join_counter，绕过常规依赖等待协议；
-///   - Jump 边权重为 0，**不参与拓扑环检测**，因此可以建自环 / 跨层跳转；
+///   - 本例每次只激活一条路径；Jump 将选中的后继直接加入调度。
+///   - 每个订单从 created 进入，补货成功后离开重试环。
 ///   - 用 select_if(predicate) 按名字寻找跳转目标，比写死索引更可读。
 
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <iostream>
 #include <atomic>
-#include <random>
-#include <string>
 #include <thread>
 #include <chrono>
 #include <syncstream>
 // 模拟外部状态：库存 / 支付服务
+enum class Outcome { rejected, refunded, shipped };
+
 struct OrderContext {
+    std::atomic<int> completions{0};
     std::atomic<int>  stock{0};         // 当前库存（每次 reserve 减 1）
     std::atomic<int>  retry_count{0};   // 缺货重试次数
     std::atomic<bool> validated{false};
@@ -53,17 +54,9 @@ struct OrderContext {
     std::atomic<bool> refunded{false};
 };
 
-int main() {
-    std::osyncstream(std::cout) << "=== Example 16: Order Processing State Machine ===\n\n";
-
-    tfl::Executor executor(4);
-    tfl::Flow flow;
-
+static bool run_order(tfl::Executor& executor, Outcome outcome) {
     OrderContext ctx;
-    ctx.stock.store(0);   // 故意没库存：触发 backorder 重试
-
-    std::random_device rd;
-    std::mt19937 gen(rd());
+    tfl::Flow flow;
 
     // ─────────────────────────────────────────────────────────
     // 1. 状态节点
@@ -72,16 +65,12 @@ int main() {
         std::osyncstream(std::cout) << "[State] created  → Order created\n";
     }).name("created");
 
-    auto validate = flow.emplace([&ctx](tfl::Branch& br) {
+    auto validate = flow.emplace([&ctx, outcome](tfl::Branch& br) {
         std::osyncstream(std::cout) << "[State] validate → Validating order fields...\n";
-        // 校验通过率 80%
-        std::uniform_int_distribution<> dist(0, 9);
-        thread_local std::mt19937 g(std::random_device{}());
-        if (dist(g) < 8) {
+        if (outcome != Outcome::rejected) {
             ctx.validated.store(true);
             br.select(0);   // → reserve（索引 0）
         } else {
-            ctx.rejected.store(true);
             br.select(1);   // → rejected（索引 1）
         }
     }).name("validate");
@@ -91,8 +80,7 @@ int main() {
         std::osyncstream(std::cout) << "[State] reserve  → Attempting inventory reserve (current: " << s << ")\n";
         if (s > 0) {
             ctx.stock.fetch_sub(1);
-            // 不跳转：走常规依赖路径流向 pay
-            jmp.reset();
+            jmp.select(0);  // → pay
         } else {
             // 跳到 backorder（select_if 按名字找）
             jmp.select_if([](tfl::TaskView tv) {
@@ -115,11 +103,9 @@ int main() {
         });
     }).name("backorder");
 
-    auto pay = flow.emplace([&ctx](tfl::Branch& br) {
+    auto pay = flow.emplace([&ctx, outcome](tfl::Branch& br) {
         std::osyncstream(std::cout) << "[State] pay      → Calling payment service...\n";
-        thread_local std::mt19937 g(std::random_device{}());
-        std::uniform_int_distribution<> dist(0, 9);
-        if (dist(g) < 9) {
+        if (outcome == Outcome::shipped) {
             ctx.paid.store(true);
             br.select(0);   // → ship
         } else {
@@ -127,21 +113,26 @@ int main() {
         }
     }).name("pay");
 
-    auto ship = flow.emplace([&ctx] {
+    auto ship = flow.emplace([&ctx](tfl::Jump& jump) {
         std::osyncstream(std::cout) << "[State] ship     → Shipping / logistics dispatch\n";
         ctx.shipped.store(true);
+        jump.select(0);  // → done
     }).name("ship");
 
-    auto rejected = flow.emplace([] {
+    auto rejected = flow.emplace([&ctx](tfl::Jump& jump) {
         std::osyncstream(std::cout) << "[State] rejected → Order rejected\n";
+        ctx.rejected.store(true);
+        jump.select(0);  // → done
     }).name("rejected");
 
-    auto refund = flow.emplace([&ctx] {
+    auto refund = flow.emplace([&ctx](tfl::Jump& jump) {
         std::osyncstream(std::cout) << "[State] refund   → Payment failed, initiating refund\n";
         ctx.refunded.store(true);
+        jump.select(0);  // → done
     }).name("refund");
 
     auto done = flow.emplace([&ctx] {
+        ++ctx.completions;
         std::osyncstream(std::cout) << "[State] done     → Process complete (validated="
                   << ctx.validated.load() << ", paid=" << ctx.paid.load()
                   << ", shipped=" << ctx.shipped.load()
@@ -158,7 +149,7 @@ int main() {
     // validate 是 Branch：索引 0 = reserve, 索引 1 = rejected
     validate.precede(reserve, rejected);
 
-    // reserve 是 Jump：常规边走 pay；跳转边走 backorder（自环重试）
+    // reserve 是 Jump：有库存时选择 pay，否则选择 backorder
     reserve.precede(pay, backorder);
 
     // backorder 是 Jump：跳转边走 reserve（形成 reserve ⇄ backorder 循环）
@@ -167,13 +158,28 @@ int main() {
     // pay 是 Branch：索引 0 = ship, 索引 1 = refund
     pay.precede(ship, refund);
 
-    // 三个终态汇聚到 done
+    // 互斥的终态各自跳到 done；每个订单只激活一次。
     ship.precede(done);
     rejected.precede(done);
     refund.precede(done);
 
-    executor.async(flow).wait();
+    executor.async(flow).get();
+    const bool validated = outcome != Outcome::rejected;
+    const bool shipped = outcome == Outcome::shipped;
+    return ctx.completions == 1 && ctx.validated == validated && ctx.rejected == !validated &&
+           ctx.shipped == shipped && ctx.paid == shipped && ctx.refunded == (outcome == Outcome::refunded) &&
+           ctx.retry_count == (validated ? 2 : 0) && ctx.stock == (validated ? 4 : 0);
+}
 
-    std::osyncstream(std::cout) << "\n=== State machine execution complete ===\n";
+static int run_example() {
+    std::osyncstream(std::cout) << "=== Example 22: Order Processing State Machine ===\n\n";
+    tfl::Executor executor(4);
+    for (const auto outcome : {Outcome::rejected, Outcome::refunded, Outcome::shipped}) {
+        if (!run_order(executor, outcome)) return 1;
+    }
     return 0;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

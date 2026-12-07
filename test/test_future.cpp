@@ -101,7 +101,7 @@ TEST_CASE("AsyncFuture: copy move reset and identity", "[future][lifecycle]") {
     REQUIRE(moved.get() == 42);
 }
 
-/// @test [future][empty] 空句柄查询与 wait 安全；get/dump 明确拒绝无任务状态。
+/// @test [future][empty] 空句柄可查询与导出，读取结果要求有效任务。
 TEST_CASE("AsyncFuture: empty handle contract", "[future][empty]") {
     tfl::AsyncFuture<int> future;
     tfl::AsyncFuture<int> other{nullptr};
@@ -115,7 +115,11 @@ TEST_CASE("AsyncFuture: empty handle contract", "[future][empty]") {
     REQUIRE_NOTHROW(future.wait());
     REQUIRE_NOTHROW(future.reset());
     REQUIRE_THROWS_AS(future.get(), tfl::Exception);
-    REQUIRE_THROWS_AS(future.dump(), tfl::Exception);
+    REQUIRE(future.dump().empty());
+    std::ostringstream stream;
+    stream << "prefix";
+    future.dump(stream);
+    REQUIRE(stream.str() == "prefix");
 }
 
 // ============================================================================

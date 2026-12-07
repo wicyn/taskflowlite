@@ -1,18 +1,17 @@
 ﻿/// @file 11_flow_emplace.cpp
-/// @brief 穷举 flow.emplace() 的所有调用形式：捕获、传参、协议对象、子图、批量插入。
+/// @brief 演示 flow.emplace() 的捕获、参数绑定、协议对象、嵌套模块和批量插入。
 /// 覆盖 Lambda、全局函数、Functor、成员函数指针、std::function、std::bind_front、
 /// Branch/MultiBranch/Jump/MultiJump/Runtime 协议任务、子图展开，以及 Executor 的
 /// async/silent_async 变体和 AsyncTask 依赖链，最后用多层全连接 DAG 做压力验证。
-/// callable 参数先用 std::bind_front 绑定；前半部分只构图和导出，不并发执行共享子图。
+/// 业务参数先用 std::bind_front 绑定。前半部分导出图后用单 Worker 执行，借用同一子图的模块按依赖顺序运行。
 
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <iostream>
 #include <string>
-#include <tuple>
 #include <functional>
 #include <memory>
 #include <atomic>
-#include <future>
 #include <vector>
 #include <syncstream>
 // ============================================================================
@@ -158,16 +157,15 @@ struct MyService {
 
 // 10. 子图谓词仿函数
 struct LoopCondition {
-    int max_loops;
-    int current = 0;
-    bool operator()() noexcept { return current++ >= max_loops; }
+    std::uint64_t max_loops;
+    bool operator()(std::uint64_t iteration) const noexcept { return iteration >= max_loops; }
 };
 
 // ============================================================================
 // 穷举测试开始
 // ============================================================================
 
-int main() {
+static int run_example() {
     tfl::Flow flow;
     flow.name("Invoke_Exhaustive_Demo");
 
@@ -198,18 +196,17 @@ int main() {
         std::osyncstream(std::cout) << "A4. Mutable state: " << state << "\n";
     });
 
-    // A5. noexcept Lambda (编译期消除 try-catch 分支)
+    // A5. noexcept Lambda
     flow.emplace([]() noexcept {
         std::osyncstream(std::cout) << "A5. noexcept lambda\n";
     });
 
-    // A6. Lambda + 右值参数 (参数在 emplace 时被 move 进 tuple)
+    // A6. bind_front 按值保存右值参数
     flow.emplace(std::bind_front([](int x, double y) {
         std::osyncstream(std::cout) << "A6. rvalue args: x=" << x << " y=" << y << "\n";
     }, 42, 3.14));
 
-    // A7. Lambda + 左值参数 (参数在 emplace 时被 decay copy 进 tuple)
-    // 修改 a 不会影响 global_counter，因为是拷贝
+    // A7. bind_front 保存 a 和 b 的副本
     int a = 10; double b = 20.5;
     flow.emplace(std::bind_front([](int x, double y) {
         std::osyncstream(std::cout) << "A7. lvalue args (decay copy): x=" << x << " y=" << y << "\n";
@@ -297,11 +294,11 @@ int main() {
     // 类别 B: 全局函数 — 所有传参形式
     // ========================================================================
 
-    // B1. 值拷贝传递：参数在 emplace 时被拷贝进 Work 的 tuple 中
+    // B1. 先绑定参数，再把无参 callable 交给 emplace
     flow.emplace(std::bind_front(free_func_val, 42, "Hello"));
 
     // B2. 左值引用传递：必须使用 std::ref！
-    // 框架底层存储 std::reference_wrapper，invoke 时通过 unwrap 还原为 int&
+    // 绑定器保存 reference_wrapper，调用时把原对象传给 free_func_ref。
     flow.emplace(std::bind_front(free_func_ref, std::ref(global_counter)));
 
     // B3. 函数指针 (显式取地址)
@@ -311,7 +308,7 @@ int main() {
     void (*fn_ptr)(int, const std::string&) = free_func_val;
     flow.emplace(std::bind_front(fn_ptr, 100, std::string("via_ptr")));
 
-    // B5. noexcept 全局函数 (编译期优化 try-catch)
+    // B5. noexcept 全局函数
     flow.emplace(free_func_noexcept);
 
     // B6. 无参全局函数
@@ -380,7 +377,7 @@ int main() {
     // D2. 传递对象引用 (使用 std::ref 包装以避免拷贝对象)
     flow.emplace(std::bind_front(&MyService::process, std::ref(service), 200));
 
-    // D3. 传递对象副本 (对象会被拷贝/移动到 Work 的 tuple 中，适合小对象)
+    // D3. 绑定器按值持有成员函数的接收对象
     flow.emplace(std::bind_front(&MyService::const_process, MyService{"CopyNode"}));
 
     // D4. const 成员函数 + 指针
@@ -456,10 +453,10 @@ int main() {
     flow.emplace(stdfn6);
 
     // ========================================================================
-    // 类别 F: std::bind / std::bind_front — 部分应用
+    // 类别 F: std::bind_front 部分应用
     // ========================================================================
 
-    // F1. bind_front 绑定普通函数的部分参数 (剩余参数在 emplace 时传入)
+    // F1. 分两次绑定参数，将得到的无参 callable 插入图
     auto bound1 = std::bind_front(free_func_val, 42);
     flow.emplace(std::bind_front(bound1, std::string("bind_front")));
 
@@ -471,27 +468,17 @@ int main() {
     auto bound3 = std::bind_front(&MyService::multi_args, &service, 88);
     flow.emplace(std::bind_front(bound3, 9.99));
 
-    // // F4. std::bind + 占位符
-    // using namespace std::placeholders;
-    // auto bound4 = std::bind(free_func_val, 42, _1);
-    // flow.emplace(bound4, std::string("bind_placeholder"));
+    // F4. 从左值复制绑定器
+    auto bound4 = std::bind_front(free_func_void);
+    flow.emplace(bound4);
 
-    // // F5. std::bind + 多占位符
-    // auto bound5 = std::bind(free_func_multi, _1, _2, _3);
-    // flow.emplace(bound5, 10, 20.5, std::string("bind_multi"));
-
-    // F6. bind_front (左值 copy)
-    auto bound6 = std::bind_front(free_func_void);
-    flow.emplace(bound6);
-
-    // F7. bind_front (move 进 Work)
-    flow.emplace(std::bind_front(std::bind_front(&MyService::process, MyService{"BindMoveNode"}), 700));
+    // F5. 将持有对象的绑定器移动到节点中
+    flow.emplace(std::bind_front(&MyService::process, MyService{"BindMoveNode"}, 700));
 
     // ========================================================================
     // 类别 G: 注入框架协议对象 — 所有控制流类型
     // ========================================================================
-    // 框架规则：协议对象 (Branch&, MultiBranch&, Jump&, MultiJump&, Runtime&)
-    // 始终作为最后一个参数由框架注入，前面可以带任意数量的自定义参数。
+    // 框架调用绑定后的 callable 时只传入相应的协议对象。业务参数已由 bind_front 保存。
 
     // --- G.1: Branch (条件分支) ---
 
@@ -531,9 +518,7 @@ int main() {
     flow.emplace(std::bind_front(&MyService::branch_method, std::ref(service)));
 
     // G1i. noexcept Lambda
-    flow.emplace([](tfl::Branch& br) noexcept {
-        // noexcept 分支，编译期消除 try-catch
-    });
+    flow.emplace([](tfl::Branch&) noexcept {});
 
     // --- G.2: MultiBranch (多路分支) ---
 
@@ -635,56 +620,52 @@ int main() {
     flow.emplace(std::bind_front(&MyService::runtime_method, std::ref(service)));
 
     // G5i. noexcept Lambda
-    flow.emplace([](tfl::Runtime& rt) noexcept {
-        // 编译期消除 try-catch
-    });
+    flow.emplace([](tfl::Runtime&) noexcept {});
 
     // ========================================================================
-    // 类别 H: Subflow (子图展开) — 所有花样
+    // 类别 H: Module（嵌套 Flow）
     // ========================================================================
 
-    // H1. 子图右值 (move 进 SubflowWork，SubflowWork 拥有子图)
+    // H1. 模块节点拥有传入的右值子图
     {
         tfl::Flow sub;
-        sub.emplace([]{ std::osyncstream(std::cout) << "H1. subflow rvalue inner\n"; });
+        sub.emplace([]{ std::osyncstream(std::cout) << "H1. module rvalue inner\n"; });
         flow.emplace(std::move(sub));
     }
 
-    // H2. 子图左值 (detail::wrap → reference_wrapper，子图生命周期由外部保证)
+    // H2. 模块节点借用左值子图，调用方保证子图存活到执行完成
     tfl::Flow persistent_sub;
-    persistent_sub.emplace([]{ std::osyncstream(std::cout) << "H2. subflow lvalue inner\n"; });
-    flow.emplace(persistent_sub);
+    persistent_sub.emplace([]{ std::osyncstream(std::cout) << "H2. module lvalue inner\n"; });
+    auto once = flow.emplace(persistent_sub);
 
     // H3. 固定次数循环
-    flow.emplace(persistent_sub, std::uint64_t{5});
+    auto counted = flow.emplace(persistent_sub, std::uint64_t{5});
 
     // H4. 谓词循环 — Lambda
-    {
-        int runs = 0;
-        flow.emplace(persistent_sub, [&runs]() mutable noexcept -> bool {
-            return ++runs >= 3;
-        });
-    }
+    auto repeated = flow.emplace(persistent_sub, [](std::uint64_t iteration) noexcept {
+        return iteration >= 3;
+    });
 
-    // H5. 谓词循环 — 有状态仿函数 (move 进 SubflowWork)
-    flow.emplace(persistent_sub, LoopCondition{3});
+    // H5. 模块节点持有循环谓词
+    auto limited = flow.emplace(persistent_sub, LoopCondition{3});
+    flow.linearize(once, counted, repeated, limited);
 
     // H6. 子图右值 + 固定次数
     {
         tfl::Flow sub2;
-        sub2.emplace([]{ std::osyncstream(std::cout) << "H6. subflow rvalue + count\n"; });
+        sub2.emplace([]{ std::osyncstream(std::cout) << "H6. module rvalue + count\n"; });
         flow.emplace(std::move(sub2), std::uint64_t{2});
     }
 
     // H7. 子图右值 + 谓词
     {
         tfl::Flow sub3;
-        sub3.emplace([]{ std::osyncstream(std::cout) << "H7. subflow rvalue + pred\n"; });
+        sub3.emplace([]{ std::osyncstream(std::cout) << "H7. module rvalue + pred\n"; });
         flow.emplace(std::move(sub3), LoopCondition{2});
     }
 
     // ========================================================================
-    // 类别 I: 批量插入 — emplace(Ts&&...) 与 emplace(Tuples&&...)
+    // 类别 I: 批量插入 callable 和 tfl::pack
     // ========================================================================
 
     // I1. 批量插入多个无参 Lambda + 结构化绑定
@@ -696,25 +677,25 @@ int main() {
     i1_t1.precede(i1_t2);
     i1_t2.precede(i1_t3);
 
-    // I2. 批量插入混合类型 (仿函数 + Lambda + noexcept Lambda)
+    // I2. 批量插入仿函数和 noexcept Lambda
     auto [i2_t1, i2_t2] = flow.emplace(
         ConstFunctor{},
         []() noexcept { std::osyncstream(std::cout) << "I2. mixed batch noexcept\n"; }
         );
     i2_t1.precede(i2_t2);
 
-    // I3. 批量  插入 — 每个 pack 是一个带参数的任务
-    auto [i3_t1, i3_t2, i3_t3] = flow.emplace(
+    // I3. 每个 pack 包含一个已绑定参数的 callable
+    flow.emplace(
         // 成员函数 + 对象指针 + 参数
         tfl::pack{std::bind_front(&MyService::process, &service, 999)},
         // Functor + std::ref 参数
         tfl::pack{std::bind_front(MyFunctor{10}, std::ref(global_counter))},
         // Lambda + 参数
-        tfl::pack{std::bind_front([](int x) { std::osyncstream(std::cout) << "I3. tuple lambda x=" << x << "\n"; }, 42)}
+        tfl::pack{std::bind_front([](int x) { std::osyncstream(std::cout) << "I3. bound lambda x=" << x << "\n"; }, 42)}
         );
 
-    // I4. 批量 Tuple + ref 参数
-    auto [i4_t1, i4_t2] = flow.emplace(
+    // I4. 批量插入含引用绑定的 pack
+    flow.emplace(
         tfl::pack{std::bind_front(free_func_ref, std::ref(global_counter))},
         tfl::pack{std::bind_front([](int& r) { r += 1; }, std::ref(global_counter))}
         );
@@ -734,16 +715,16 @@ int main() {
     }
 
     // J2. std::ref 写回 — 修改影响外部
+    int written_back = 0;
     {
-        int local = 0;
         flow.emplace(std::bind_front([](int& r) {
             r = 42;
             std::osyncstream(std::cout) << "J2. ref write-back: r=" << r << "\n";
-        }, std::ref(local)));
-        // 执行后 local == 42
+        }, std::ref(written_back)));
+        // 执行后 written_back == 42
     }
 
-    // J3. 右值 move — 原变量被掏空
+    // J3. 绑定器从右值移动构造字符串
     {
         std::string s = "original";
         flow.emplace(std::bind_front([](std::string str) {
@@ -753,9 +734,8 @@ int main() {
     }
 
     // J4. shared_ptr 通过 ref 不增加引用计数
+    auto sp = std::make_shared<int>(42);
     {
-        auto sp = std::make_shared<int>(42);
-        long use_before = sp.use_count();
         flow.emplace(std::bind_front([](std::shared_ptr<int>& p) {
             std::osyncstream(std::cout) << "J4. shared_ptr ref: " << *p << "\n";
         }, std::ref(sp)));
@@ -763,8 +743,8 @@ int main() {
     }
 
     // J5. 多个 ref 同时写回
+    int x = 0, y = 0, z = 0;
     {
-        int x = 0, y = 0, z = 0;
         flow.emplace(std::bind_front([](int& a, int& b, int& c) {
             a = 1; b = 2; c = 3;
             std::osyncstream(std::cout) << "J5. multi ref: " << a << " " << b << " " << c << "\n";
@@ -772,9 +752,9 @@ int main() {
     }
 
     // J6. atomic 必须用 std::ref (不可拷贝)
+    std::atomic<int> ac{0};
     {
-        std::atomic<int> ac{0};
-        int plain = 0;
+        int plain = 1;
         flow.emplace(std::bind_front([](std::atomic<int>& c, int v) {
             c.fetch_add(v, std::memory_order_relaxed);
             std::osyncstream(std::cout) << "J6. atomic=" << c.load() << " plain_copy=" << v << "\n";
@@ -789,23 +769,28 @@ int main() {
     std::osyncstream(std::cout) << flow.dump() << "\n";
 
     // ========================================================================
-    // 类别 K: Executor 提交 — 所有 async/silent_async 变体
+    // 类别 K: Executor 提交图、独立任务和 Runtime 任务
     // ========================================================================
 
     // 注意：Flow 提交需要 Executor，以下单独建图测试
+
+    // A–J 故意共享普通引用，使用单 Worker 演示这些绑定的写回效果。
+    tfl::Executor binding_executor(1);
+    binding_executor.corun(flow);
+    if (written_back != 42 || x != 1 || y != 2 || z != 3 || ac != 1) return 1;
 
     tfl::Executor exe(4);
 
     // K1. async(Flow) — 执行1次
     {
         tfl::Flow f; f.emplace([]{ std::osyncstream(std::cout) << "K1. run once\n"; });
-        exe.async(f).wait();
+        exe.async(f).get();
     }
 
     // K2. async(Flow, callback) — 执行1次 + 完成回调
     {
         tfl::Flow f; f.emplace([]{ std::osyncstream(std::cout) << "K2. run + callback\n"; });
-        exe.async(f, []() noexcept { std::osyncstream(std::cout) << "K2. callback fired\n"; }).wait();
+        exe.async(f, []() noexcept { std::osyncstream(std::cout) << "K2. callback fired\n"; }).get();
     }
 
     // K3. async(Flow, N) — 执行N次
@@ -813,7 +798,7 @@ int main() {
         tfl::Flow f;
         std::atomic<int> c{0};
         f.emplace(std::bind_front([](std::atomic<int>& c) { c.fetch_add(1); }, std::ref(c)));
-        exe.async(f, 5ULL).wait();
+        exe.async(f, 5ULL).get();
         exe.wait_for_all();
         std::osyncstream(std::cout) << "K3. run N=5, count=" << c.load() << "\n";
     }
@@ -825,7 +810,7 @@ int main() {
         f.emplace(std::bind_front([](std::atomic<int>& c) { c.fetch_add(1); }, std::ref(c)));
         exe.async(f, 3ULL, []() noexcept {
                std::osyncstream(std::cout) << "K4. callback after 3 runs\n";
-           }).wait();
+           }).get();
         exe.wait_for_all();
         std::osyncstream(std::cout) << "K4. count=" << c.load() << "\n";
     }
@@ -835,10 +820,9 @@ int main() {
         tfl::Flow f;
         std::atomic<int> c{0};
         f.emplace(std::bind_front([](std::atomic<int>& c) { c.fetch_add(1); }, std::ref(c)));
-        int runs = 0;
-        exe.async(f, [&runs]() mutable noexcept -> bool {
-            return ++runs >= 4;
-        }).wait();
+        exe.async(f, [](std::uint64_t iteration) noexcept {
+            return iteration >= 4;
+        }).get();
         exe.wait_for_all();
         std::osyncstream(std::cout) << "K5. predicate loop, count=" << c.load() << "\n";
     }
@@ -848,25 +832,24 @@ int main() {
         tfl::Flow f;
         std::atomic<int> c{0};
         f.emplace(std::bind_front([](std::atomic<int>& c) { c.fetch_add(1); }, std::ref(c)));
-        int runs = 0;
         exe.async(f,
-                  [&runs]() mutable noexcept -> bool { return ++runs >= 2; },
+                  [](std::uint64_t iteration) noexcept { return iteration >= 2; },
                   []() noexcept { std::osyncstream(std::cout) << "K6. pred+callback done\n"; }
-        ).wait();
+        ).get();
         exe.wait_for_all();
         std::osyncstream(std::cout) << "K6. count=" << c.load() << "\n";
     }
 
     // K7. async(basic_task) — 独立基础任务
     {
-        exe.async([]{ std::osyncstream(std::cout) << "K7. async basic task\n"; }).wait();
+        exe.async([]{ std::osyncstream(std::cout) << "K7. async basic task\n"; }).get();
     }
 
     // K8. async(bound_callable) — 通过 bind_front 绑定业务参数
     {
         int x = 0;
         exe.async(std::bind_front([](int& v) { v = 42; std::osyncstream(std::cout) << "K8. v=" << v << "\n"; },
-                   std::ref(x))).wait();
+                   std::ref(x))).get();
         exe.wait_for_all();
     }
 
@@ -874,7 +857,7 @@ int main() {
     {
         exe.async([](tfl::Runtime& rt) {
             std::osyncstream(std::cout) << "K9. async runtime task\n";
-        }).wait();
+        }).get();
     }
 
     // K10. async(bound_runtime_callable)
@@ -883,7 +866,7 @@ int main() {
         exe.async(std::bind_front([](int& v, tfl::Runtime& rt) {
             v = 77;
             std::osyncstream(std::cout) << "K10. async runtime v=" << v << "\n";
-        }, std::ref(x))).wait();
+        }, std::ref(x))).get();
         exe.wait_for_all();
     }
 
@@ -893,7 +876,7 @@ int main() {
         exe.wait_for_all();
     }
 
-    // K12. silent_async(basic_task, args)
+    // K12. silent_async(bound_callable)
     {
         std::atomic<int> c{0};
         exe.silent_async(std::bind_front([](std::atomic<int>& v) { v.fetch_add(1); }, std::ref(c)));
@@ -909,7 +892,7 @@ int main() {
         exe.wait_for_all();
     }
 
-    // K14. silent_async(runtime_task, args)
+    // K14. silent_async(bound_runtime_callable)
     {
         std::atomic<int> c{0};
         exe.silent_async(std::bind_front([](std::atomic<int>& v, tfl::Runtime& rt) { v.fetch_add(1); },
@@ -918,14 +901,14 @@ int main() {
         std::osyncstream(std::cout) << "K14. silent_async runtime count=" << c.load() << "\n";
     }
 
-    // K15. async(task) → future<void>
+    // K15. async(task) → AsyncFuture<void>
     {
         auto fut = exe.async([]{ std::osyncstream(std::cout) << "K15. async void\n"; });
         fut.get();
         exe.wait_for_all();
     }
 
-    // K16. async(task) → future<int>
+    // K16. async(task) → AsyncFuture<int>
     {
         auto fut = exe.async([]() -> int {
             std::osyncstream(std::cout) << "K16. async int\n";
@@ -936,7 +919,7 @@ int main() {
         std::osyncstream(std::cout) << "K16. result=" << result << "\n";
     }
 
-    // K17. async(task, args) → future<int>
+    // K17. async(bound_callable) → AsyncFuture<int>
     {
         auto fut = exe.async(std::bind_front([](int a, int b) -> int { return a + b; }, 10, 32));
         int result = fut.get();
@@ -944,7 +927,7 @@ int main() {
         std::osyncstream(std::cout) << "K17. async args result=" << result << "\n";
     }
 
-    // K18. async(runtime_task) → future<void>
+    // K18. async(runtime_task) → AsyncFuture<void>
     {
         auto fut = exe.async([](tfl::Runtime& rt) {
             std::osyncstream(std::cout) << "K18. async runtime\n";
@@ -953,7 +936,7 @@ int main() {
         exe.wait_for_all();
     }
 
-    // K19. async(runtime_task, args) → future<int>
+    // K19. async(bound_runtime_callable) → AsyncFuture<int>
     {
         auto fut = exe.async(std::bind_front([](int x, tfl::Runtime& rt) -> int { return x * 2; }, 21));
         int result = fut.get();
@@ -1022,10 +1005,11 @@ int main() {
             }
         }
 
-        exe.async(dag, static_cast<uint64_t>(ITERATIONS)).wait();
+        exe.async(dag, static_cast<uint64_t>(ITERATIONS)).get();
         exe.wait_for_all();
 
         int expected = LAYERS * PER_LAYER * ITERATIONS;
+        if (dag_counter.load() != expected) return 1;
         std::osyncstream(std::cout) << "M. DAG counter=" << dag_counter.load()
                   << " expected=" << expected << "\n";
     }
@@ -1037,4 +1021,8 @@ int main() {
     std::osyncstream(std::cout) << "========================================\n";
 
     return 0;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }

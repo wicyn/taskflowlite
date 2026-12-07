@@ -9,17 +9,20 @@
 /// 与 WorkerHandler 的层级互补：
 ///   | 钩子接口        | 触发粒度 | 用途                          |
 ///   |-----------------|----------|-------------------------------|
-///   | WorkerHandler   | 线程级   | on_start/on_stop/on_exception |
+///   | WorkerHandler   | 线程级   | on_start/on_stop |
 ///   | TaskObserver    | 任务级   | on_before / on_after          |
 ///
 /// 本例同一任务挂两个 observer：一个统计调用次数，一个统计执行时长。
 
+#include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <iostream>
 #include <atomic>
 #include <chrono>
 #include <thread>
-#include <mutex>
+#include <algorithm>
+#include <array>
+#include <cstdint>
 #include <vector>
 #include <string>
 #include <sstream>
@@ -88,30 +91,35 @@ public:
 };
 
 // ─────────────────────────────────────────────────────────────
-// Observer 3：详细 trace 日志（演示如何用锁保证 cout 顺序）
+// Observer 3：在预分配的数组中记录前 10 个事件
 // ─────────────────────────────────────────────────────────────
 class TraceLogger : public tfl::TaskObserver {
-    std::mutex            m_mtx;
-    std::vector<std::string> m_log;
+    struct Event {
+        std::size_t worker{};
+        bool entering{};
+    };
+    std::array<Event, 10> m_events{};
+    std::atomic<std::size_t> m_count{0};
+
+    void record(const tfl::WorkerView& worker, bool entering) noexcept {
+        const auto slot = m_count.fetch_add(1, std::memory_order_relaxed);
+        if (slot < m_events.size()) m_events[slot] = {worker.id(), entering};
+    }
 
 public:
-    void on_before(tfl::WorkerView wv) override {
-        std::lock_guard<std::mutex> lk(m_mtx);
-        m_log.emplace_back("worker#" + std::to_string(wv.id()) + " ENTER");
-    }
-    void on_after(tfl::WorkerView wv) override {
-        std::lock_guard<std::mutex> lk(m_mtx);
-        m_log.emplace_back("worker#" + std::to_string(wv.id()) + " EXIT");
-    }
+    void on_before(tfl::WorkerView worker) noexcept override { record(worker, true); }
+    void on_after(tfl::WorkerView worker) noexcept override { record(worker, false); }
 
-    void dump(std::ostream& os) {
-        std::lock_guard<std::mutex> lk(m_mtx);
-        for (auto const& l : m_log) os << "  " << l << "\n";
+    // 完成等待后，由读取方进行格式化和 I/O。
+    void dump(std::ostream& os) const {
+        for (std::size_t i = 0; i < (std::min)(m_count.load(), m_events.size()); ++i) {
+            os << "  worker#" << m_events[i].worker << (m_events[i].entering ? " ENTER\n" : " EXIT\n");
+        }
     }
 };
 
 // ─────────────────────────────────────────────────────────────
-int main() {
+static int run_example() {
     std::osyncstream(std::cout) << "=== Example 21: TaskObserver Performance Tracing ===\n\n";
 
     tfl::Executor executor(4);
@@ -158,7 +166,7 @@ int main() {
 
             // 重复跑 50 次以累积统计样本
     constexpr std::uint64_t RUNS = 50;
-    executor.async(flow, RUNS).wait();
+    executor.async(flow, RUNS).get();
 
             // ─────────────────────────────────────────────────────────
             // 输出统计结果
@@ -171,27 +179,22 @@ int main() {
     std::osyncstream(std::cout) << "             C avg = " << t_c->avg_us() << " us\n";
     std::osyncstream(std::cout) << "             D avg = " << t_d->avg_us() << " us\n";
 
-    std::osyncstream(std::cout) << "\n[Trace] B recent 10 trace entries:\n";
-    {
-        std::ostringstream oss;
-        tracer->dump(oss);
-        // 只打印前 10 行（防刷屏）
-        std::istringstream iss(oss.str());
-        std::string line;
-        for (int i = 0; i < 10 && std::getline(iss, line); ++i) {
-            std::osyncstream(std::cout) << line << "\n";
-        }
-    }
+    std::cout << "\n[Trace] B first 10 events:\n";
+    tracer->dump(std::cout);
 
             // ─────────────────────────────────────────────────────────
             // 演示 unregister：动态移除 observer
             // ─────────────────────────────────────────────────────────
     std::osyncstream(std::cout) << "\n--- Unregister counter, run 1 more time ---\n";
     B.unregister_observer(counter);
-    executor.async(flow).wait();
+    executor.async(flow).get();
 
     std::osyncstream(std::cout) << "[Counter] After unregister B calls = " << counter->calls.load()
               << " (unchanged, unregister succeeded)\n";
 
-    return 0;
+    return counter->calls == RUNS && counter->exits == RUNS && timing->samples == RUNS + 1 ? 0 : 1;
+}
+
+int main() {
+    return tfl_tools::run_program(run_example);
 }
