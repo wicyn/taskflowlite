@@ -184,24 +184,20 @@ private:
 public:
     /// @brief 从全局共享内存池申请 Coroutine Frame 的原始存储。
     /// @note 不依赖协程参数、所属 Coro 或当前 Worker。
-    /// @note 至少满足默认 new 对齐及 Promise 类型的对齐要求；
-    ///       超过默认对齐或最大缓存尺寸时由 MemoryPool 回退系统分配器。
     [[nodiscard]] static void* operator new(std::size_t size) {
-        return DefaultMemoryPool::allocate(size, alignof(promise_type));
+        return default_memory_pool.allocate(size, alignof(promise_type));
     }
 
     /// @brief 支持传递实际 Frame 对齐的编译器。
     [[nodiscard]] static void* operator new(std::size_t size, std::align_val_t align) {
-        return DefaultMemoryPool::allocate(size, static_cast<std::size_t>(align));
+        return default_memory_pool.allocate(size, static_cast<std::size_t>(align));
     }
 
-    /// @brief 根据编译器提供的 Frame 尺寸归还原始存储。
-    /// @note Clang 的 C++20 模式对过对齐 Promise 也会选中对齐版 delete，
-    /// 但只传地址和尺寸。默认实参与该模式的 size-only new 配对。
+/// @brief 根据编译器提供的 Frame 尺寸归还原始存储。
 #if defined(__clang__)
     static void operator delete(void* pointer, std::size_t size,
                                 std::align_val_t align = std::align_val_t{alignof(promise_type)}) noexcept {
-        DefaultMemoryPool::deallocate(pointer, size, static_cast<std::size_t>(align));
+        default_memory_pool.deallocate(pointer, size, static_cast<std::size_t>(align));
     }
 #else
     static void operator delete(void* pointer, std::size_t size) noexcept {
@@ -209,7 +205,7 @@ public:
     }
 
     static void operator delete(void* pointer, std::size_t size, std::align_val_t align) noexcept {
-        DefaultMemoryPool::deallocate(pointer, size, static_cast<std::size_t>(align));
+        default_memory_pool.deallocate(pointer, size, static_cast<std::size_t>(align));
     }
 #endif
 

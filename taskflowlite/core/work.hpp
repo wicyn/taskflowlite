@@ -1584,13 +1584,21 @@ public:
 // Work Lifetime：统一创建/销毁入口
 // ============================================================================
 
+// ============================================================================
+// Work Lifetime：统一创建/销毁入口
+// ============================================================================
+
 template <typename... Args>
     requires std::constructible_from<Work, Args...>
 [[nodiscard]] TFL_FORCE_INLINE Work* create_work(Args&&... args) {
     auto return_block = [](void* p) noexcept {
-        DefaultMemoryPool::deallocate<sizeof(Work), alignof(Work)>(p);
+        default_memory_pool.deallocate<sizeof(Work), alignof(Work)>(p);
     };
-    std::unique_ptr<void, decltype(return_block)> storage{DefaultMemoryPool::allocate<sizeof(Work), alignof(Work)>()};
+
+    std::unique_ptr<void, decltype(return_block)> storage{
+        default_memory_pool.allocate<sizeof(Work), alignof(Work)>()
+    };
+
     Work* work = std::construct_at(static_cast<Work*>(storage.get()), std::forward<Args>(args)...);
     (void)storage.release();
     return work;
@@ -1602,7 +1610,6 @@ TFL_FORCE_INLINE void destroy_work(Work* work) noexcept {
     }
 
     std::destroy_at(work);
-    DefaultMemoryPool::deallocate<sizeof(Work), alignof(Work)>(work);
+    default_memory_pool.deallocate<sizeof(Work), alignof(Work)>(work);
 }
-
 }  // namespace tfl

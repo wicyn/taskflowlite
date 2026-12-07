@@ -1,4 +1,4 @@
-
+﻿
 /// @file object_pool.hpp
 /// @brief 基于 BlockPool 的并发类型化对象池。
 /// @author wicyn
@@ -16,6 +16,7 @@
 
 #include "block_pool.hpp"
 #include "macros.hpp"
+#include "utility.hpp"
 
 namespace tfl {
 
@@ -27,37 +28,25 @@ namespace tfl {
 /// @tparam T 完整、可析构的非数组对象类型，不允许 const 或 volatile 限定。
 /// @tparam BucketCount 桶数量，必须为正的 2 的幂。
 /// @tparam BlocksPerSlab 每次扩容的块数量，必须大于 0。
+/// @tparam PrefillCount 初始预填充的桶数量，范围为 [0, BucketCount]，默认全部填充。
 ///
 /// @note 支持跨线程创建和销毁；用户负责对象本身的并发访问同步。
-/// @note 构造时预填充各桶的首个 Slab，沿用原 ObjectPool；后续按需扩容。
+/// @note 构造时直接为前 PrefillCount 个桶各挂载一个完整 Slab，其余桶按需分配。
 /// @warning 析构池之前必须销毁所有活动对象，并结束所有并发访问。
 /// @warning destroy() 仅接受由本池 create() 返回且尚未销毁的原始对象指针或 nullptr。
-template <typename T, std::size_t BucketCount = 32, std::size_t BlocksPerSlab = 64>
+template <typename T, std::size_t BucketCount = 32, std::size_t BlocksPerSlab = 64, std::size_t PrefillCount = BucketCount>
     requires std::is_object_v<T> && (!std::is_array_v<T>) &&
              (!std::is_const_v<T>) && (!std::is_volatile_v<T>) &&
              (requires { sizeof(T); }) && std::is_destructible_v<T> &&
-             (std::has_single_bit(BucketCount)) && (BlocksPerSlab > 0)
-class ObjectPool final {
-    using pool_type = BlockPool<BucketCount>;
-    struct ReturnBlock {
-        void operator()(void* storage) const noexcept { pool_type::deallocate(storage); }
-    };
-    using BlockOwner = std::unique_ptr<void, ReturnBlock>;
+             (std::has_single_bit(BucketCount)) && (BlocksPerSlab > 0) && (PrefillCount <= BucketCount)
+class ObjectPool final : public Immovable<ObjectPool<T, BucketCount, BlocksPerSlab, PrefillCount>> {
+    using pool_type = BlockPool<BucketCount, PrefillCount>;
+    using BlockOwner = std::unique_ptr<void, decltype([](void* p) noexcept { pool_type::deallocate(p); })>;
 
 public:
     static constexpr std::size_t bucket_count = BucketCount;
     static constexpr std::size_t blocks_per_slab = BlocksPerSlab;
-
-    /// @brief 构造池并预填充各桶的首个 Slab，不构造用户对象。
-    ObjectPool() = default;
-
-    /// @brief 释放底层所有 Slab，不负责析构仍然存活的用户对象。
-    ~ObjectPool() noexcept = default;
-
-    ObjectPool(const ObjectPool&) = delete;
-    ObjectPool& operator=(const ObjectPool&) = delete;
-    ObjectPool(ObjectPool&&) = delete;
-    ObjectPool& operator=(ObjectPool&&) = delete;
+    static constexpr std::size_t prefill_count = PrefillCount;
 
     /// @brief 申请存储并原位构造对象；构造失败时归还存储。
     /// @param args 转发给 T 构造函数的参数。
@@ -82,7 +71,7 @@ public:
     }
 
 private:
-    pool_type m_pool{sizeof(T), BlocksPerSlab, alignof(T), true};
+    pool_type m_pool{sizeof(T), BlocksPerSlab, alignof(T)};
 };
 
 }  // namespace tfl

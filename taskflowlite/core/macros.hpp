@@ -239,15 +239,15 @@ static_assert((TFL_CACHE_LINE_SIZE & (TFL_CACHE_LINE_SIZE - 1)) == 0, "TFL_CACHE
 #endif
 
 // ============================================================================
-// Global memory pool
+// Global Memory Pool
 // ============================================================================
 
-/// @brief 控制全局 MemoryPool 的分配和释放路径，包括 Work 节点和协程帧。
+/// @brief 控制 TaskflowLite 全局共享内存分配策略。
 ///
-/// 默认值 1 使用共享尺寸档缓存。设为 0 时，所有 MemoryPool 实例直接使用
-/// 系统分配器；显式创建的 BlockPool 和 ObjectPool 继续管理自己的存储。
+/// 1 使用全局 MemoryPool（默认）；0 使用 SystemAllocator。
+/// 不影响用户显式创建的 BlockPool、ObjectPool 和 MemoryPool。
 ///
-/// @warning 同一程序中所有使用 taskflowlite 的翻译单元必须保持一致配置。
+/// @warning 同一程序中所有翻译单元必须保持一致配置。
 #ifndef TFL_ENABLE_GLOBAL_MEMORY_POOL
 #define TFL_ENABLE_GLOBAL_MEMORY_POOL 1
 #endif

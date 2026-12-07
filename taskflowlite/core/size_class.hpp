@@ -1,4 +1,4 @@
-/// @file size_class.hpp
+﻿/// @file size_class.hpp
 /// @brief 尺寸等级策略及统一访问接口。
 /// @author wicyn
 /// @contact https://github.com/wicyn
@@ -12,6 +12,7 @@
 #include <bit>
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <type_traits>
 
@@ -59,6 +60,10 @@ template <std::size_t Base, std::size_t Subdivisions>
            ((n >> (shift - sub_shift)) - Subdivisions);
 }
 
+// 仅对已知映射语义的内置公式策略启用自动查表；自定义公式策略仍调用 Policy::index()。
+template <typename P>
+inline constexpr bool is_builtin_size_mapping = false;
+
 }  // namespace detail
 
 // ============================================================================
@@ -72,16 +77,27 @@ template <std::size_t Base, std::size_t Subdivisions>
 /// 公式策略在 [min_size, max_size] 内必须返回能够容纳请求的最小等级。
 /// @note 同时提供两种形式时，以尺寸表为准。
 /// @note Concept 检查接口形式；编译期尺寸表及边界由 SizeClassTraits 验证。
-/// @warning 自定义公式策略必须保证整个档内的映射正确，Traits 仅校验档位边界。
+/// @warning 自定义公式策略必须保证整个档内的映射正确；默认仅校验档位边界。
+///          可通过 SizeClassTraits::validate_mapping() 显式执行完整映射校验。
 template <typename P>
 concept size_class_policy = detail::has_size_table<P> || detail::has_size_mapping<P>;
 
 /// @brief 统一尺寸等级访问，支持任意 std::size_t 请求。
 /// @note 0 及不超过最小等级的请求映射至首档；超出最大等级返回 count()。
-/// @note 公式策略保留直接计算索引的能力；表策略使用二分查找。
+/// @note 表策略及内置公式策略在满足空间限制时使用编译期压缩索引表。
+///       其余表策略使用二分查找，公式策略直接计算索引。
+/// @note 自定义公式策略保留原有 index() 映射语义，不自动转换为查表。
+/// @tparam Policy 尺寸等级策略。
 template <size_class_policy Policy>
 struct SizeClassTraits final {
 private:
+    static constexpr std::size_t direct_lookup_max_bytes = 4096;
+
+    // ========================================================================
+    // Compile-time size table
+    // ========================================================================
+
+    /// @brief 生成统一的编译期尺寸表，表策略优先于公式策略。
     [[nodiscard]] static consteval auto _make_sizes() {
         if constexpr (detail::has_size_table<Policy>) {
             return Policy::sizes();
@@ -96,6 +112,7 @@ private:
 
     inline static constexpr auto s_sizes = _make_sizes();
 
+    /// @brief 校验非空、正尺寸、严格递增及公式策略的档位边界。
     [[nodiscard]] static consteval bool _valid() {
         if (s_sizes.empty()) {
             return false;
@@ -122,35 +139,117 @@ private:
 
     static_assert(_valid(), "Size-class policy must have positive, strictly increasing sizes and valid index boundaries");
 
+    // ========================================================================
+    // Direct index lookup
+    // ========================================================================
+
+    // 按最大有效索引选择最小存储类型；超过 16 位表示范围时不生成查表。
+    using index_type = std::conditional_t<(s_sizes.size() <= 256), std::uint8_t, std::uint16_t>;
+
+    // 所有档位共有的二次幂因子。一个单位内的所有请求都映射到同一档。
+    static constexpr auto lookup_shift = [] {
+        std::size_t bits = 0;
+        for (auto size : s_sizes) bits |= size;
+        return std::countr_zero(bits);
+    }();
+
+    /// @brief 预计算请求尺寸到最小可容纳等级的映射。
+    /// @note 仅保存有效索引；超出最大尺寸的请求在 index() 中单独处理。
+    ///       不启用直接查找时，不生成与最大尺寸相关的数组。
+    [[nodiscard]] static consteval auto _make_indices() {
+        if constexpr ((detail::has_size_table<Policy> || detail::is_builtin_size_mapping<Policy>) &&
+                      s_sizes.size() > 1 && s_sizes.size() - 1 <= std::numeric_limits<index_type>::max() &&
+                      (s_sizes.back() >> lookup_shift) <= direct_lookup_max_bytes / sizeof(index_type)) {
+            std::array<index_type, (s_sizes.back() >> lookup_shift)> result{};
+            std::size_t idx = 0;
+            for (std::size_t unit = 0; unit < result.size(); ++unit) {
+                if (unit == (s_sizes[idx] >> lookup_shift)) ++idx;
+                result[unit] = static_cast<index_type>(idx);
+            }
+            return result;
+        } else {
+            return std::array<index_type, 0>{};
+        }
+    }
+
+    inline static constexpr auto s_indices = _make_indices();
+
 public:
     using policy_type = Policy;
 
     /// @brief 返回所有尺寸等级的编译期快照，不复制尺寸表。
-    [[nodiscard]] static constexpr const auto& sizes() noexcept { return s_sizes; }
+    [[nodiscard]] static constexpr const auto& sizes() noexcept {
+        return s_sizes;
+    }
 
     /// @brief 返回尺寸等级数量。
-    [[nodiscard]] static constexpr std::size_t count() noexcept { return s_sizes.size(); }
+    [[nodiscard]] static constexpr std::size_t count() noexcept {
+        return s_sizes.size();
+    }
 
     /// @brief 返回指定等级的有效存储容量。
-    /// @pre idx < count()。
-    [[nodiscard]] static constexpr std::size_t size(std::size_t idx) noexcept { return s_sizes[idx]; }
+    /// @pre idx 必须小于 count()。
+    [[nodiscard]] static constexpr std::size_t size(std::size_t idx) noexcept {
+        return s_sizes[idx];
+    }
 
-    [[nodiscard]] static constexpr std::size_t min_size() noexcept { return s_sizes.front(); }
-    [[nodiscard]] static constexpr std::size_t max_size() noexcept { return s_sizes.back(); }
+    /// @brief 返回最小尺寸等级。
+    [[nodiscard]] static constexpr std::size_t min_size() noexcept {
+        return s_sizes.front();
+    }
 
-    /// @brief 返回能够容纳 bytes 的最小尺寸等级索引。
-    /// @return 超出最大等级时返回 count()，其余情况返回有效索引。
-    [[nodiscard]] static constexpr std::size_t index(std::size_t bytes) noexcept {
+    /// @brief 返回最大尺寸等级。
+    [[nodiscard]] static constexpr std::size_t max_size() noexcept {
+        return s_sizes.back();
+    }
+
+    /// @brief 返回有效非零请求对应的最小可容纳等级索引。
+    /// @pre 0 < bytes && bytes <= max_size()。
+    /// @note 不检查请求是否为零或超出最大尺寸，供已完成边界检查的调用方使用。
+    [[nodiscard]] static constexpr std::size_t index_unchecked(std::size_t bytes) noexcept {
         if constexpr (count() == 1) {
-            return bytes > max_size() ? 1 : 0;
+            return 0;
+        } else if constexpr (!s_indices.empty()) {
+            return s_indices[(bytes - 1) >> lookup_shift];
         } else if constexpr (detail::has_size_table<Policy>) {
             return static_cast<std::size_t>(
                 std::lower_bound(s_sizes.begin(), s_sizes.end(), bytes) - s_sizes.begin());
         } else {
-            if (bytes <= min_size()) return 0;
-            if (bytes > max_size()) return count();
-            return Policy::index(bytes);
+            return bytes <= min_size() ? 0 : Policy::index(bytes);
         }
+    }
+
+    /// @brief 返回能够容纳 bytes 的最小尺寸等级索引。
+    /// @return 超出最大等级时返回 count()，其余情况返回有效索引。
+    [[nodiscard]] static constexpr std::size_t index(std::size_t bytes) noexcept {
+        if (bytes > max_size()) {
+            return count();
+        }
+        return index_unchecked(std::max(bytes, std::size_t{1}));
+    }
+
+    /// @brief 显式校验公式策略在整个有效尺寸区间内的映射。
+    /// @return 所有有效请求均映射至最小可容纳等级时返回 true。
+    /// @note 表策略由尺寸表直接生成映射，无须逐字节验证。
+    /// @warning 此函数仅在显式调用时执行；计算量随有效尺寸区间增大，
+    ///          大尺寸策略可能超过编译器的 constexpr 求值限制。
+    [[nodiscard]] static consteval bool validate_mapping() noexcept {
+        if constexpr (!detail::has_size_table<Policy>) {
+            // Traits 负责首档及超界请求；_valid() 已校验首档上界。
+            for (std::size_t i = 1; i < s_sizes.size(); ++i) {
+                const auto upper = s_sizes[i];
+                for (std::size_t bytes = s_sizes[i - 1] + 1;; ++bytes) {
+                    if (Policy::index(bytes) != i) {
+                        return false;
+                    }
+                    // 先判断再递增，避免 upper == SIZE_MAX 时发生回绕。
+                    if (bytes == upper) {
+                        break;
+                    }
+                }
+            }
+        }
+        return true;
     }
 };
 
@@ -164,7 +263,9 @@ public:
 template <auto& Sizes>
     requires detail::is_size_array<std::remove_cvref_t<decltype(Sizes)>>::value
 struct TableSizeClass final {
-    [[nodiscard]] static constexpr const auto& sizes() noexcept { return Sizes; }
+    [[nodiscard]] static constexpr const auto& sizes() noexcept {
+        return Sizes;
+    }
 };
 
 // ============================================================================
@@ -185,12 +286,13 @@ struct PowerOfTwoSizeClass final {
         return std::bit_width(max_size) - std::bit_width(min_size) + 1;
     }
 
-    /// @pre idx < count()。
+    /// @pre idx 必须小于 count()。
     [[nodiscard]] static constexpr std::size_t size(std::size_t idx) noexcept {
         return min_size << idx;
     }
 
     /// @brief 返回最小可容纳尺寸的索引；超出最大尺寸返回 count()。
+    /// @note 0 及不超过最小等级的请求均映射至首档。
     [[nodiscard]] static constexpr std::size_t index(std::size_t bytes) noexcept {
         if (bytes <= min_size) {
             return 0;
@@ -211,7 +313,7 @@ struct PowerOfTwoSizeClass final {
 /// @tparam MaxSize 最大请求尺寸，向上取整到二次幂。
 /// @tparam Subdivisions 每个二次幂区间的细分数，必须为二次幂且不超过实际最小尺寸。
 /// @note 例如 <16, 64, 4> 生成 16、20、24、28、32、40、48、56、64。
-/// @note 最后一个区间仅保留 max_size。
+/// @note max_size 为最后一级，不再向其后的区间细分。
 template <std::size_t MinSize = 16, std::size_t MaxSize = 4096, std::size_t Subdivisions = 4>
     requires (MinSize > 0) && (MinSize <= MaxSize) && (MaxSize <= detail::max_size_power) &&
             (std::has_single_bit(Subdivisions)) && (Subdivisions <= std::bit_floor(MinSize))
@@ -227,13 +329,14 @@ public:
         return (std::bit_width(max_size) - std::bit_width(min_size)) * Subdivisions + 1;
     }
 
-    /// @pre idx < count()。
+    /// @pre idx 必须小于 count()。
     [[nodiscard]] static constexpr std::size_t size(std::size_t idx) noexcept {
         const std::size_t base = min_size << (idx >> sub_shift);
         return base + (base >> sub_shift) * (idx & (Subdivisions - 1));
     }
 
     /// @brief 返回最小可容纳尺寸的索引；超出最大尺寸返回 count()。
+    /// @note 0 及不超过最小等级的请求均映射至首档。
     [[nodiscard]] static constexpr std::size_t index(std::size_t bytes) noexcept {
         if (bytes <= min_size) {
             return 0;
@@ -275,7 +378,7 @@ public:
         return linear_count + (std::bit_width(MaxSize) - std::bit_width(LinearMax)) * Subdivisions;
     }
 
-    /// @pre idx < count()。
+    /// @pre idx 必须小于 count()。
     [[nodiscard]] static constexpr std::size_t size(std::size_t idx) noexcept {
         if (idx < linear_count) {
             return (idx + 1) << step_shift;
@@ -286,18 +389,28 @@ public:
     }
 
     /// @brief 返回最小可容纳尺寸的索引；超出最大尺寸返回 count()。
+    /// @note 0 及不超过最小等级的请求均映射至首档。
     [[nodiscard]] static constexpr std::size_t index(std::size_t bytes) noexcept {
-        if (bytes <= min_size) {
-            return 0;
-        }
-        if (bytes > max_size) {
-            return count();
-        }
         if (bytes <= LinearMax) {
-            return (bytes - 1) >> step_shift;
+            return bytes == 0 ? 0 : (bytes - 1) >> step_shift;
         }
+        if (bytes > max_size) return count();
         return linear_count + detail::geometric_index<LinearMax, Subdivisions>(bytes);
     }
 };
+
+namespace detail {
+
+// 内置公式策略的尺寸表与公式映射等价，可安全使用压缩查表。
+template <std::size_t MinSize, std::size_t MaxSize>
+inline constexpr bool is_builtin_size_mapping<PowerOfTwoSizeClass<MinSize, MaxSize>> = true;
+
+template <std::size_t MinSize, std::size_t MaxSize, std::size_t Subdivisions>
+inline constexpr bool is_builtin_size_mapping<SubdividedSizeClass<MinSize, MaxSize, Subdivisions>> = true;
+
+template <std::size_t LinearStep, std::size_t LinearMax, std::size_t MaxSize, std::size_t Subdivisions>
+inline constexpr bool is_builtin_size_mapping<HybridSizeClass<LinearStep, LinearMax, MaxSize, Subdivisions>> = true;
+
+}  // namespace detail
 
 }  // namespace tfl

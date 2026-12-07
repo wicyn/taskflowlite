@@ -15,7 +15,9 @@
 #include <string>
 
 #include "core/task.hpp"
+#include "core/memory_pool.hpp"
 #include "core/object_pool.hpp"
+#include "core/system_allocator.hpp"
 #include "core/async_future.hpp"
 #include "core/async_task.hpp"
 #include "core/task_object.hpp"

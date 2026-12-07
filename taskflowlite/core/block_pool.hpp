@@ -12,25 +12,16 @@
 #include <atomic>
 #include <bit>
 #include <cstddef>
+#include <initializer_list>
 #include <limits>
 #include <mutex>
 #include <new>
 
+#include "utility.hpp"
 #include "macros.hpp"
 #include "spin_mutex.hpp"
 
 namespace tfl {
-
-namespace detail {
-
-// 每个线程首次选择分配桶或归还链时递增一次。TLS 只保存序号。
-inline std::size_t pool_thread_index() noexcept {
-    static std::atomic<std::size_t> next{0};
-    thread_local const auto index = next.fetch_add(1, std::memory_order_relaxed);
-    return index;
-}
-
-}  // namespace detail
 
 // ============================================================================
 // BlockPool
@@ -38,177 +29,167 @@ inline std::size_t pool_thread_index() noexcept {
 
 /// @brief 分桶式并发固定块尺寸原始内存池。
 ///
-/// 每个线程固定从一个桶分配。归还线程只向原桶的原子归还链发布块；分配线程
-/// 在桶锁内通过 exchange 接管整条链，独占后再读取链指针，避免链表弹栈 ABA。
-/// 空闲链优先于未使用的 Slab 块；Slab 保留至池析构。
+/// 每个线程固定从一个桶分配，每个桶仅维护一条原子归还链。归还线程通过 CAS 发布
+/// 独占的块至其原桶；分配线程持有桶锁，通过 exchange 接管整条归还链，再访问链内节点，
+/// 避免逐节点 CAS 弹栈产生的 ABA 问题。
+///
+/// 构造时为前 PrefillCount 个桶各创建并直接挂载一个完整 Slab，其余桶按需分配。
+/// 构造线程无须登记索引。相同模板特化共享线程索引，各实例独立管理内存。
+/// 优先复用本地空闲链，其次接管归还链；耗尽后整批填充新 Slab。Slab 保留至池析构。
 /// @tparam BucketCount 桶数量，必须为正的 2 的幂。
-/// @tparam ReturnLanes 每桶归还链数量，必须为正的 2 的幂。
-/// @note 归还路径不获取桶锁；无锁进度取决于指针原子操作是否无锁。
-/// @warning 用户负责对象生命周期，禁止重复或错误归还。
-/// @warning 析构前必须归还全部活动块，并结束所有并发访问。
+/// @tparam PrefillCount 初始预填充的桶数量，范围为 [0, BucketCount]，默认全部填充。
+/// @note 分配需要桶锁；归还不获取桶锁，无锁进度取决于指针原子操作是否无锁。
+/// @note 固定分桶不等于线程独占桶；多个线程可以映射到同一个桶。
+/// @warning 用户负责存储内对象的生命周期，禁止重复或错误归还。
+/// @warning 并发访问前须安全发布池实例；析构前须归还全部活动块并结束所有并发访问。
 /// @warning 影响对象布局的配置在各翻译单元中必须一致。
-template <std::size_t BucketCount = 32, unsigned ReturnLanes = 2>
-    requires (std::has_single_bit(BucketCount) && std::has_single_bit(ReturnLanes))
-class BlockPool final {
+template <std::size_t BucketCount = 32, std::size_t PrefillCount = BucketCount>
+    requires (std::has_single_bit(BucketCount)) && (PrefillCount <= BucketCount)
+class BlockPool final : public Immovable<BlockPool<BucketCount, PrefillCount>> {
     static constexpr std::size_t default_alignment = __STDCPP_DEFAULT_NEW_ALIGNMENT__;
     static constexpr std::size_t bucket_mask = BucketCount - 1;
-    static constexpr unsigned return_mask = ReturnLanes - 1;
+    using ReturnHead = std::atomic<std::byte*>;
 
-    struct Slab { std::byte* previous; };
-    struct Bucket;
+    // ========================================================================
+    // Storage layout
+    // ========================================================================
 
-    // 块头常驻于用户存储之前。活动时记录所属桶，空闲时复用为链指针。
+    /// @brief Slab 链头；其后为经过对齐的连续块存储。
+    struct Slab {
+        std::byte* previous;  ///< 上一个 Slab 的原始地址。
+    };
+
+    /// @brief 活动块保存归还链的地址，空闲块在同一位置保存后继。
     union Header {
-        Bucket* owner;
-        std::byte* next_free;
+        ReturnHead* home;
+        std::byte* next;
     };
 
+    /// @brief 原子归还链单独占用缓存行，与持锁访问的分配状态隔开。
     struct alignas(TFL_CACHE_LINE_SIZE) Bucket {
-        SpinMutex mutex;
-        unsigned next_return = 0;
-        std::byte* free = nullptr;
-        std::byte* slab = nullptr;
-        std::size_t unused = 0;
+        SpinMutex mutex;            ///< 保护消费端状态及 Slab 链。
+        std::byte* free = nullptr;  ///< 已独占接管的本地空闲链头。
+        std::byte* slab = nullptr;  ///< 最新 Slab，同时为 Slab 链头。
 
-        alignas(TFL_CACHE_LINE_SIZE) std::array<std::atomic<std::byte*>, ReturnLanes> returned{};
+        alignas(TFL_CACHE_LINE_SIZE) ReturnHead returned{nullptr};
     };
 
+    /// @brief 构造时预计算的 Slab 内存布局。
     struct Layout {
-        std::size_t alignment;
-        std::size_t stride;
-        std::size_t first_header;
-        std::size_t count;
-        std::size_t slab_bytes;
+        std::size_t alignment;     ///< Slab 的实际对齐要求。
+        std::size_t stride;        ///< 相邻块头的字节距离。
+        std::size_t first_header;  ///< 首个块头相对于 Slab 的偏移。
+        std::size_t count;         ///< 每个 Slab 包含的块数。
+        std::size_t slab_bytes;    ///< 单个 Slab 的总分配字节数。
     };
 
 public:
     static constexpr std::size_t bucket_count = BucketCount;
-    static constexpr unsigned return_lanes = ReturnLanes;
+    static constexpr std::size_t prefill_count = PrefillCount;
 
-    /// @brief 创建固定块池。prefill 为 true 时为每个桶预留一个 Slab。
-    explicit BlockPool(std::size_t block_size, std::size_t blocks_per_slab,
-                       std::size_t align = default_alignment, bool prefill = false)
+    /// @brief 创建固定块池，为前 PrefillCount 个桶直接挂载完整 Slab。
+    /// @param block_size 每块用户存储的字节数，必须大于 0。
+    /// @param blocks_per_slab 每个 Slab 的块数，必须大于 0。
+    /// @param align 用户存储的对齐要求，必须为正的 2 的幂且受平台支持。
+    /// @throws std::bad_alloc 参数无效、布局溢出或预分配失败。
+    explicit BlockPool(std::size_t block_size, std::size_t blocks_per_slab, std::size_t align = default_alignment)
         : m_layout{_make_layout(block_size, blocks_per_slab, align)} {
-        if (prefill) {
-            TFL_TRY {
-                for (Bucket& bucket : m_buckets) {
-                    _attach_slab(bucket, _new_slab());
-                }
-            } TFL_CATCH_ALL {
+        for (std::size_t i = 0; i < PrefillCount; ++i) {
+            auto* slab = _new_slab();
+            if (!slab) [[unlikely]] {
                 _clear();
-                TFL_RETHROW();
+                TFL_THROW(std::bad_alloc{});
             }
+            _attach_slab(m_buckets[i], slab);
         }
     }
 
-    BlockPool(const BlockPool&) = delete;
-    BlockPool& operator=(const BlockPool&) = delete;
-    BlockPool(BlockPool&&) = delete;
-    BlockPool& operator=(BlockPool&&) = delete;
+    /// @brief 释放各桶持有的 Slab，不负责析构用户对象。
+    ~BlockPool() noexcept {
+        _clear();
+    }
 
-    ~BlockPool() noexcept { _clear(); }
-
-    /// @brief 优先复用归还的块，首次使用的块在取用时才构造块头。
+    /// @brief 从当前线程对应的桶申请一个原始内存块。
+    /// @return 满足构造时尺寸与对齐要求的用户存储地址。
+    /// @throws std::bad_alloc 当前桶无可用块且扩容失败。
     [[nodiscard]] TFL_FORCE_INLINE void* allocate() {
         Bucket& bucket = m_buckets[_bucket_index()];
         {
             std::lock_guard lock{bucket.mutex};
-            if (void* payload = _try_take(bucket)) return payload;
+            if (void* payload = _try_take(bucket)) {
+                return payload;
+            }
         }
         return _refill(bucket);
     }
 
-    /// @brief 归还活动块；用户对象的生命周期须已结束。
+    /// @brief 将活动块归还原桶，nullptr 直接忽略。
+    /// @param pointer allocate() 返回的原始用户存储地址。
     /// @pre pointer 为空或来自同一 BlockPool 模板类型的有效活动分配。
+    /// @note 支持跨线程归还；用户对象的生命周期须已结束。
     static TFL_FORCE_INLINE void deallocate(void* pointer) noexcept {
-        if (!pointer) return;
-        auto* slot = static_cast<std::byte*>(pointer) - sizeof(Header);
-        auto* header = std::launder(reinterpret_cast<Header*>(slot));
-        Bucket& bucket = *header->owner;
-        auto& incoming = bucket.returned[_return_index()];
+        if (!pointer) {
+            return;
+        }
+
+        auto* address = static_cast<std::byte*>(pointer) - sizeof(Header);
+        auto* header = std::launder(reinterpret_cast<Header*>(address));
+        auto& incoming = *header->home;
         auto* head = incoming.load(std::memory_order_relaxed);
+
+        // 只修改当前独占块，不解引用旧链头。release 发布链指针及此前写入。
+        // CAS 成功后，消费线程即可接管该块；归还线程不得再访问其块头。
         do {
-            header->next_free = head;
-        } while (!incoming.compare_exchange_weak(head, slot, std::memory_order_release,
+            header->next = head;
+        } while (!incoming.compare_exchange_weak(head, address, std::memory_order_release,
                                                  std::memory_order_relaxed));
     }
 
 private:
+    // ========================================================================
+    // Bucket selection
+    // ========================================================================
+
+    /// @brief 相同模板特化的池共享线程固定索引，每个线程仅登记一次。
+    /// @note TLS 只保存桶号，不保存池实例地址或 Slab 指针。
     [[nodiscard]] static TFL_FORCE_INLINE std::size_t _bucket_index() noexcept {
         if constexpr (BucketCount == 1) {
             return 0;
         } else {
-            return detail::pool_thread_index() & bucket_mask;
+            static constinit std::atomic<std::size_t> next{0};
+            thread_local const auto index = next.fetch_add(1, std::memory_order_relaxed) & bucket_mask;
+            return index;
         }
     }
 
-    // 混合桶索引之外的高位，打散映射到同一分配桶的线程。
-    [[nodiscard]] static TFL_FORCE_INLINE unsigned _return_index() noexcept {
-        if constexpr (ReturnLanes == 1) {
-            return 0;
-        } else {
-            const auto index = detail::pool_thread_index();
-            if constexpr (BucketCount == 1) {
-                return static_cast<unsigned>(index & return_mask);
-            } else {
-                constexpr auto shift = std::countr_zero(BucketCount);
-                return static_cast<unsigned>((index ^ (index >> shift)) & return_mask);
-            }
+    // ========================================================================
+    // Free blocks
+    // ========================================================================
+
+    /// @brief 尝试复用本地空闲块或批量接管归还链，不访问布局信息。
+    /// @pre 调用者持有 bucket.mutex。
+    /// @return 当前未观察到可用块时返回 nullptr。
+    [[nodiscard]] static TFL_FORCE_INLINE void* _try_take(Bucket& bucket) noexcept {
+        auto* block = bucket.free;
+        if (!block && bucket.returned.load(std::memory_order_relaxed)) {
+            // 只有持锁的分配端摘链。acquire 与归还端的 release CAS 配对。
+            block = bucket.returned.exchange(nullptr, std::memory_order_acquire);
         }
-    }
-
-    // 仅持锁的分配线程摘链。归还方只发布自己的块，从不读取此前链头的内容。
-    [[nodiscard]] static TFL_FORCE_INLINE std::byte* _take_returns(Bucket& bucket) noexcept {
-        if constexpr (ReturnLanes == 1) {
-            auto& incoming = bucket.returned[0];
-            if (incoming.load(std::memory_order_relaxed)) {
-                return incoming.exchange(nullptr, std::memory_order_acquire);
-            }
-        } else if constexpr (ReturnLanes == 2) {
-            const unsigned index = bucket.next_return;
-            auto& first = bucket.returned[index];
-            if (first.load(std::memory_order_relaxed)) {
-                bucket.next_return = index ^ 1;
-                return first.exchange(nullptr, std::memory_order_acquire);
-            }
-            auto& second = bucket.returned[index ^ 1];
-            if (second.load(std::memory_order_relaxed)) {
-                // 第二条链为 index ^ 1，其下一轮起点正好是 index。
-                return second.exchange(nullptr, std::memory_order_acquire);
-            }
-        } else {
-            for (unsigned offset = 0; offset < ReturnLanes; ++offset) {
-                const unsigned index = (bucket.next_return + offset) & return_mask;
-                auto& incoming = bucket.returned[index];
-                if (incoming.load(std::memory_order_relaxed)) {
-                    bucket.next_return = (index + 1) & return_mask;
-                    return incoming.exchange(nullptr, std::memory_order_acquire);
-                }
-            }
+        if (!block) [[unlikely]] {
+            return nullptr;
         }
-        return nullptr;
+
+        auto* header = std::launder(reinterpret_cast<Header*>(block));
+        bucket.free = header->next;
+        header->home = &bucket.returned;
+        return block + sizeof(Header);
     }
 
-    // 调用者独占桶且 unused > 0。未使用的块在首次取用时构造块头。
-    [[nodiscard]] TFL_FORCE_INLINE void* _take_unused(Bucket& bucket) const noexcept {
-        auto* slot = bucket.slab + m_layout.first_header + --bucket.unused * m_layout.stride;
-        ::new (static_cast<void*>(slot)) Header{&bucket};
-        return slot + sizeof(Header);
-    }
+    // ========================================================================
+    // Layout calculation
+    // ========================================================================
 
-    // 调用者独占桶。slot 始终指向 Slab 中的字节存储，块头与用户对象互不覆盖。
-    [[nodiscard]] TFL_FORCE_INLINE void* _try_take(Bucket& bucket) const noexcept {
-        std::byte* slot = bucket.free;
-        if (!slot) slot = _take_returns(bucket);
-        if (slot) {
-            bucket.free = std::launder(reinterpret_cast<Header*>(slot))->next_free;
-            ::new (static_cast<void*>(slot)) Header{&bucket};
-            return slot + sizeof(Header);
-        }
-        if (bucket.unused == 0) return nullptr;
-        return _take_unused(bucket);
-    }
-
+    /// @brief 检查加法溢出。
     [[nodiscard]] static constexpr std::size_t _checked_add(std::size_t a, std::size_t b) {
         if (b > std::numeric_limits<std::size_t>::max() - a) [[unlikely]] {
             TFL_THROW(std::bad_alloc{});
@@ -216,42 +197,70 @@ private:
         return a + b;
     }
 
+    /// @brief 将字节数向上对齐，并检查结果是否溢出。
+    /// @pre align 为正的 2 的幂。
     [[nodiscard]] static constexpr std::size_t _align_up(std::size_t bytes, std::size_t align) {
         return _checked_add(bytes, (std::size_t{0} - bytes) & (align - 1));
     }
 
-    [[nodiscard]] static constexpr Layout _make_layout(std::size_t bytes, std::size_t count,
-                                                       std::size_t align) {
+    /// @brief 计算并校验整个 Slab 的布局。
+    [[nodiscard]] static constexpr Layout _make_layout(std::size_t bytes, std::size_t count, std::size_t align) {
         if (bytes == 0 || count == 0 || !std::has_single_bit(align)) [[unlikely]] {
             TFL_THROW(std::bad_alloc{});
         }
+
         align = std::max({align, alignof(Header), alignof(Slab)});
+
+        // 用户地址满足对齐要求；块头紧邻用户存储之前。
         const auto payload = _align_up(sizeof(Slab) + sizeof(Header), align);
         const auto stride = _align_up(_checked_add(sizeof(Header), bytes), align);
         const auto first_end = _checked_add(payload, bytes);
+
+        // 最后一个块之后不需要额外的对齐填充。
         if (count - 1 > (std::numeric_limits<std::size_t>::max() - first_end) / stride) [[unlikely]] {
             TFL_THROW(std::bad_alloc{});
         }
         return {align, stride, payload - sizeof(Header), count, first_end + (count - 1) * stride};
     }
 
+    // ========================================================================
+    // Slab allocation / refill
+    // ========================================================================
+
+    /// @brief 申请 Slab，并在锁外构造全部 Header、连接完整空闲链。
+    /// @return Slab 原始地址；系统分配失败时返回 nullptr。
     [[nodiscard]] std::byte* _new_slab() const noexcept {
         void* memory = m_layout.alignment <= default_alignment
                            ? ::operator new(m_layout.slab_bytes, std::nothrow)
                            : ::operator new(m_layout.slab_bytes, std::align_val_t{m_layout.alignment}, std::nothrow);
-        return memory ? ::new (memory) std::byte[m_layout.slab_bytes] : nullptr;
+        if (!memory) [[unlikely]] {
+            return nullptr;
+        }
+
+        auto* slab = ::new (memory) std::byte[m_layout.slab_bytes];
+        std::byte* head = nullptr;
+        for (std::size_t i = 0; i < m_layout.count; ++i) {
+            auto* address = slab + m_layout.first_header + i * m_layout.stride;
+            ::new (static_cast<void*>(address)) Header{.next = head};
+            head = address;
+        }
+        return slab;
     }
 
-    void _attach_slab(Bucket& bucket, std::byte* memory) const {
-        if (!memory) [[unlikely]] {
-            TFL_THROW(std::bad_alloc{});
-        }
+    /// @brief 将预先构造好的 Slab 与完整空闲链以 O(1) 操作挂入桶。
+    /// @pre 调用者独占桶；memory 为来自 _new_slab() 的非空地址。
+    void _attach_slab(Bucket& bucket, std::byte* memory) const noexcept {
         ::new (static_cast<void*>(memory)) Slab{bucket.slab};
         bucket.slab = memory;
-        bucket.unused = m_layout.count;
+
+        auto* tail = memory + m_layout.first_header;
+        auto* header = std::launder(reinterpret_cast<Header*>(tail));
+        header->next = bucket.free;
+        bucket.free = tail + (m_layout.count - 1) * m_layout.stride;
     }
 
-    // 系统分配和释放均在桶锁外。即使系统分配失败，也先尝试接收期间归还的块。
+    /// @brief 锁外申请新 Slab，持锁复查空闲链后按需挂载。
+    /// @note 即使系统分配失败，也先尝试使用期间归还或新增的可用块。
     [[nodiscard]] TFL_NO_INLINE void* _refill(Bucket& bucket) {
         auto* memory = _new_slab();
         void* payload;
@@ -259,15 +268,22 @@ private:
             std::lock_guard lock{bucket.mutex};
             payload = _try_take(bucket);
             if (!payload) {
+                if (!memory) [[unlikely]] {
+                    TFL_THROW(std::bad_alloc{});
+                }
                 _attach_slab(bucket, memory);
-                // 新 Slab 必有未使用块，无须再次扫描归还链。
-                return _take_unused(bucket);
+                return _try_take(bucket);
             }
         }
-        if (memory) _delete_slab(memory);
+
+        // 复查成功时，新 Slab 未被挂载，直接在锁外释放。
+        if (memory) {
+            _delete_slab(memory);
+        }
         return payload;
     }
 
+    /// @brief 以与申请时匹配的方式释放 Slab 原始存储。
     void _delete_slab(void* memory) const noexcept {
         if (m_layout.alignment <= default_alignment) {
             ::operator delete(memory);
@@ -276,6 +292,8 @@ private:
         }
     }
 
+    /// @brief 释放所有桶持有的 Slab；用于析构及构造失败时的回滚。
+    /// @pre 不存在并发访问及活动分配。
     void _clear() noexcept {
         for (Bucket& bucket : m_buckets) {
             while (auto* slab = bucket.slab) {
@@ -284,6 +302,10 @@ private:
             }
         }
     }
+
+    // ========================================================================
+    // Data members
+    // ========================================================================
 
     const Layout m_layout;
     std::array<Bucket, BucketCount> m_buckets{};

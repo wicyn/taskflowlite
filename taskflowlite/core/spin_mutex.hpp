@@ -31,7 +31,7 @@ namespace tfl {
 /// @warning 同一线程重复调用 `lock()` 而未先 `unlock()` 将导致永久等待。
 class SpinMutex : public Immovable<SpinMutex> {
 public:
-    SpinMutex() noexcept = default;
+    constexpr SpinMutex() noexcept = default;
 
     /// @brief 等待直到成功取得互斥锁。
     ///
