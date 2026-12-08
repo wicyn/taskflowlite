@@ -2,7 +2,6 @@
 /// @brief 当前执行上下文上用于组织、停止和等待一组动态任务的栈绑定对象。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-08-02
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 

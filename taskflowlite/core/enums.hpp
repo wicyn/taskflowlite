@@ -2,7 +2,6 @@
 /// @brief 定义任务类型与可视化布局方向枚举。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-05-28
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 

@@ -1,5 +1,4 @@
-﻿
-/// @file object_pool.hpp
+﻿/// @file object_pool.hpp
 /// @brief 基于 BlockPool 的并发类型化对象池。
 /// @author wicyn
 /// @contact https://github.com/wicyn

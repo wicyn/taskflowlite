@@ -2,7 +2,6 @@
 /// @brief 任务执行观察者 TaskObserver —— before/after 钩子的策略接口。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-05-28
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 

@@ -2,7 +2,6 @@
 /// @brief Work Payload Invoker 及其调用实现。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-04-20
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 
@@ -929,19 +928,19 @@ public:
         }
 
         if (!m_cotask.m_handle.done()) {
-            bool should_return = false;
+            bool completed = false;
             m_coro.m_cache = &cache;
-            m_coro.m_return_flag = &should_return;
+            m_coro.m_completion_flag = &completed;
             auto handle = std::exchange(m_coro.m_resume, std::coroutine_handle<>{});
 
             TFL_ASSERT(handle);
             handle.resume();
 
-            if (should_return) {
+            if (!completed) {
                 return;
             }
 
-            // 真正挂起时已由 should_return 退出；此处根 Coroutine 必已完成。
+            // 仅根 Coroutine 首次进入 final_suspend 时继续收尾。
             TFL_ASSERT(m_cotask.m_handle.done());
 
             // 根 Coroutine 首次完成，归还一次基准 slot。
@@ -1309,19 +1308,19 @@ public:
         }
 
         if (!m_cotask.m_handle.done()) {
-            bool should_return = false;
+            bool completed = false;
             m_coro.m_cache = &cache;
-            m_coro.m_return_flag = &should_return;
+            m_coro.m_completion_flag = &completed;
             auto handle = std::exchange(m_coro.m_resume, std::coroutine_handle<>{});
 
             TFL_ASSERT(handle);
             handle.resume();
 
-            if (should_return) {
+            if (!completed) {
                 return;
             }
 
-            // 真正挂起时已由 should_return 退出；此处根 Coroutine 必已完成。
+            // 仅根 Coroutine 首次进入 final_suspend 时继续收尾。
             TFL_ASSERT(m_cotask.m_handle.done());
 
             // 根 Coroutine 首次完成，归还一次基准 slot。
@@ -1641,19 +1640,19 @@ public:
         }
 
         if (!m_cotask.m_handle.done()) {
-            bool should_return = false;
+            bool completed = false;
             m_coro.m_cache = &cache;
-            m_coro.m_return_flag = &should_return;
+            m_coro.m_completion_flag = &completed;
             auto handle = std::exchange(m_coro.m_resume, std::coroutine_handle<>{});
 
             TFL_ASSERT(handle);
             handle.resume();
 
-            if (should_return) {
+            if (!completed) {
                 return;
             }
 
-            // 真正挂起时已由 should_return 退出；此处根 Coroutine 必已完成。
+            // 仅根 Coroutine 首次进入 final_suspend 时继续收尾。
             TFL_ASSERT(m_cotask.m_handle.done());
 
             // 根 Coroutine 首次完成，归还一次基准 slot。
@@ -2017,19 +2016,19 @@ public:
         }
 
         if (!m_cotask.m_handle.done()) {
-            bool should_return = false;
+            bool completed = false;
             m_coro.m_cache = &cache;
-            m_coro.m_return_flag = &should_return;
+            m_coro.m_completion_flag = &completed;
             auto handle = std::exchange(m_coro.m_resume, std::coroutine_handle<>{});
 
             TFL_ASSERT(handle);
             handle.resume();
 
-            if (should_return) {
+            if (!completed) {
                 return;
             }
 
-            // 真正挂起时已由 should_return 退出；此处根 Coroutine 必已完成。
+            // 仅根 Coroutine 首次进入 final_suspend 时继续收尾。
             TFL_ASSERT(m_cotask.m_handle.done());
 
             // 根 Coroutine 首次完成，归还一次基准 slot。

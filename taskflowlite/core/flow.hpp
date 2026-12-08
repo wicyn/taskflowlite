@@ -2,7 +2,6 @@
 /// @brief DAG 构建器 —— 用户层任务图定义入口。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-07-28
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 

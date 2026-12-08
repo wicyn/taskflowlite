@@ -2,7 +2,6 @@
 /// @brief CoroToken —— Coroutine 的外部恢复与停止状态控制。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-10-21
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 

@@ -2,7 +2,6 @@
 /// @brief Coro —— Coroutine 执行上下文与挂起恢复控制。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-10-03
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 
@@ -49,9 +48,10 @@ namespace tfl {
 ///
 /// @note fork() 返回 Future 表示子任务已经提交，不表示子任务已经完成。
 /// @note 派生 Work 计入当前 Work 的 join_counter，父 Coroutine 可通过 co_await join() 等待。
-/// 每次 resume() 前必须绑定本次 Invoker 的 cache 和局部返回标志。
+/// 每次 resume() 前，Invoker 绑定本次执行的 cache 和局部完成标志，默认未完成。
+/// 只有根 CoroTask 的 FinalAwaiter 设置完成标志；子协程对称转移及挂起交接均不修改它。
 /// run()、fork()、join() 和外部等待都在 await_suspend() 内交接；交接后旧 Invoker
-/// 只读自己的局部标志并退出，不再访问 Coro 或 Coroutine frame。
+/// 只读自己的局部完成标志并退出，不再访问 Coro 或 Coroutine frame。
 /// @warning 每轮执行首次绑定 Work 与 Executor；跨 Worker 恢复只更新 Worker。
 /// @warning Coro 必须比所有属于它的 Frame 存活更久。
 class Coro final : public Context {
@@ -99,10 +99,10 @@ public:
     /// @brief 协作等待当前 Coroutine Work 派生的全部子 Work 完成。
     ///
     /// 每次 join() 都归还一次基准 join slot，并由 await_resume() 无条件加回。
-    /// await_suspend() 先置位本次 Invoker 的返回标志，再释放 slot。
+    /// await_suspend() 先保存恢复句柄，再释放 slot。
     /// 当前 Worker 最后归还时直接继续，否则等待子 Work 调度。
     ///
-    /// @pre Invoker 已绑定本次 resume() 的局部返回标志，并在 resume() 返回后首先检查它。
+    /// @pre Invoker 已绑定本次 resume() 的局部完成标志，并在 resume() 返回后首先检查它。
     /// @note 没有未完成子 Work 时，await_suspend 返回 false，直接继续。
     /// @note 不消费任何 AsyncFuture 结果；子任务结果仍由对应 Future 保存。
     /// @warning 依赖正确的 join_counter / PREEMPTED 协议和挂起交接。
@@ -221,7 +221,7 @@ public:
     ///
     /// @note 可使用 co_await coro.join() 等待这些子 Work 完成。
     /// @note SilentAsync 子任务的异常由框架的隐式/父异常锚点处理，不返回结果对象。
-    /// @note 子 Work 直接写入当前 Invoker 的 cache；先置位返回标志，再发布父 Work。
+    /// @note 子 Work 直接写入当前 Invoker 的 cache，再发布父 Work；发布后不再访问 Coro 或 awaiter。
     class [[nodiscard("SilentForkOperation must be co_awaited")]] SilentForkOperation final
         : public std::suspend_always, public Immovable<SilentForkOperation> {
         friend class Coro;
@@ -559,7 +559,7 @@ private:
     /// @pre 用户操作没有提交恢复通知，也没有留下有效回调。
     void _cancel_suspend() noexcept;
 
-    /// @brief 在用户操作返回 true 后交接外部等待，并设置本次 Invoker 的返回标志。
+    /// @brief 在用户操作返回 true 后交接外部等待。
     /// @pre m_resume 有效，cache 为空，用户操作已完成挂起注册。
     /// @return true：立即返回且不再访问当前节点；false：提前通知已到达，直接继续 co_await。
     [[nodiscard]] bool _commit_suspend() noexcept;
@@ -573,7 +573,7 @@ private:
 
     /// @brief 重新调度当前 Coroutine Work（不生成新的 Work，也不更改 m_state）。
     /// @pre 当前 Work 仍持有执行期引用，且只有当前 Worker 执行该方法。
-    /// @pre 已保存恢复句柄、移交子 Work，并置位本次 Invoker 的返回标志。
+    /// @pre 已保存恢复句柄，并将子 Work 移交给当前 Invoker 的 cache。
     /// @warning 发布后不得再访问当前 Coro 或 awaiter。
     void _schedule() noexcept;
 
@@ -581,7 +581,7 @@ private:
     std::atomic<State::type> m_state{State::NONE};
     std::coroutine_handle<> m_resume{};
     Work** m_cache{nullptr}; ///< 指向本次 Invoker 的 cache；每次 resume() 前重新绑定，退出时无需清空。
-    bool* m_return_flag{nullptr}; ///< 每次 resume() 前重新绑定；仅在该次执行期间解引用，退出时无需清空。
+    bool* m_completion_flag{nullptr}; ///< 每次 resume() 前重新绑定；仅根 FinalAwaiter 写入，退出时无需清空。
 };
 
 // ============================================================================
@@ -605,7 +605,6 @@ inline bool Coro::RunOperation<Ghs...>::await_suspend(std::coroutine_handle<> ha
     TFL_ASSERT(handle);
     TFL_ASSERT(!m_coro.m_resume);
     TFL_ASSERT(m_coro.m_cache && !*m_coro.m_cache);
-    TFL_ASSERT(m_coro.m_return_flag);
     TFL_ASSERT(m_coro.state() == State::RUNNING);
     TFL_ASSERT(m_anchor.m_join_counter.load(std::memory_order_relaxed) == 0);
 
@@ -653,7 +652,6 @@ inline bool Coro::RunOperation<Ghs...>::await_suspend(std::coroutine_handle<> ha
 
     // 当前 Invoker 退出后，通过 cache 接力执行保留的 source。
     m_coro.m_resume = handle;
-    *m_coro.m_return_flag = true;
     return true;
 }
 
@@ -728,10 +726,7 @@ inline bool Coro::JoinOperation::await_suspend(std::coroutine_handle<> handle) n
 
     auto& counter = m_coro.work().m_join_counter;
     m_coro.m_resume = handle;
-    bool* const return_flag = m_coro.m_return_flag;
-    TFL_ASSERT(return_flag);
 
-    *return_flag = true;
     if (counter.fetch_sub(1, std::memory_order_acq_rel) != 1) {
         // 子 Work 随时可能恢复并销毁当前节点，此后不访问 Coro 或 awaiter。
         return true;
@@ -739,7 +734,6 @@ inline bool Coro::JoinOperation::await_suspend(std::coroutine_handle<> handle) n
 
     // 当前 Worker 最后归还，仍独占执行权，直接继续本次 co_await。
     m_coro.m_resume = {};
-    *return_flag = false;
     return false;
 }
 
@@ -805,10 +799,7 @@ inline void Coro::_cancel_suspend() noexcept {
 
 inline bool Coro::_commit_suspend() noexcept {
     TFL_ASSERT(m_resume && m_cache && !*m_cache);
-    bool* const return_flag = m_return_flag;
-    TFL_ASSERT(return_flag);
 
-    *return_flag = true;
     if ((m_state.fetch_or(State::RUNNING, std::memory_order_acq_rel) & State::SUSPENDED) != 0) {
         // 已允许通知调度；另一个 Worker 随时可能恢复并销毁当前节点。
         return true;
@@ -816,7 +807,6 @@ inline bool Coro::_commit_suspend() noexcept {
 
     // 提前通知已到达：当前 Worker 仍独占执行权，无需再次调度。
     m_resume = {};
-    *return_flag = false;
     return false;
 }
 
@@ -841,7 +831,7 @@ inline Coro::SilentForkOperation::SilentForkOperation(Coro& coro, Work* child) n
 
 inline Coro::SilentForkOperation::~SilentForkOperation() noexcept {
     if (m_child) {
-        destroy_work(m_child);
+        tfl::destroy(m_child);
     }
 }
 inline bool Coro::SilentForkOperation::await_suspend(std::coroutine_handle<> handle) {
@@ -853,7 +843,6 @@ inline bool Coro::SilentForkOperation::await_suspend(std::coroutine_handle<> han
 
     TFL_ASSERT(!m_coro.m_resume);
     TFL_ASSERT(m_coro.m_cache && !*m_coro.m_cache);
-    TFL_ASSERT(m_coro.m_return_flag);
     TFL_ASSERT(m_coro.state() == State::RUNNING);
 
     // 子 Work 占用父 Work 的一个 join slot。
@@ -862,9 +851,8 @@ inline bool Coro::SilentForkOperation::await_suspend(std::coroutine_handle<> han
     // 保存父 Coroutine 的恢复句柄。
     m_coro.m_resume = handle;
 
-    // 当前 Worker 接手子 Work；先置位返回标志，发布父 Work 后不再访问 Coro 或 awaiter。
+    // 当前 Worker 接手子 Work；发布父 Work 后不再访问 Coro 或 awaiter。
     *m_coro.m_cache = std::exchange(m_child, nullptr);
-    *m_coro.m_return_flag = true;
     m_coro._schedule();
     return true;
 }
@@ -882,7 +870,6 @@ inline bool Coro::ForkOperation<R, Deps...>::await_suspend(std::coroutine_handle
 
     TFL_ASSERT(!m_coro.m_resume);
     TFL_ASSERT(m_coro.m_cache && !*m_coro.m_cache);
-    TFL_ASSERT(m_coro.m_return_flag);
     TFL_ASSERT(m_coro.state() == State::RUNNING);
 
     Work* ready = std::apply([this](const Deps&... deps) {
@@ -898,7 +885,6 @@ inline bool Coro::ForkOperation<R, Deps...>::await_suspend(std::coroutine_handle
 
     // 当前 Worker 接手已就绪的子 Work；发布父 Work 前完成全部交接。
     *m_coro.m_cache = ready;
-    *m_coro.m_return_flag = true;
     m_coro._schedule();
     return true;
 }

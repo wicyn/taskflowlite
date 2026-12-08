@@ -2,7 +2,6 @@
 /// @brief 任务执行上下文，提供当前 Work、Worker 和 Executor 的运行期访问入口。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-08-02
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 

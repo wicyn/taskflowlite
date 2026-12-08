@@ -2,7 +2,6 @@
 /// @brief AsyncTaskObject —— 带业务对象类型信息的异步任务句柄。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-09-14
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 

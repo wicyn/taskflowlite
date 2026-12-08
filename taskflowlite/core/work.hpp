@@ -2,7 +2,6 @@
 /// @brief 任务节点、执行状态、依赖关系及运行期辅助逻辑。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-05-28
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 
@@ -54,7 +53,7 @@ namespace tfl {
 ///
 /// @note 类型不可默认构造、复制或移动；执行体及其类型在构造时确定，生命周期内不可重绑定。
 /// @note 静态图关系在构建期修改，执行期间仅允许按调度协议更新运行期状态。
-/// @warning Work 的存储来源必须与销毁路径匹配；栈上 AnchorWork 不得交给 `destroy_work()` 回收。
+/// @warning Work 的存储来源必须与销毁路径匹配；栈上 AnchorWork 不得交给 `tfl::destroy()` 回收。
 class Work : public Immovable<Work> {
 
     friend class Graph;
@@ -194,7 +193,8 @@ public:
 
     /// @brief 按值拥有唯一 Invoker 的不可重绑定类型擦除存储。
     ///
-    /// 小对象直接构造在内联缓冲区中；尺寸或对齐超出限制时使用堆存储。
+    /// 小对象直接构造在内联缓冲区中；尺寸或对齐超出限制时通过 tfl::create<T>() 创建外部对象。
+    /// 外部对象由 tfl::destroy() 销毁；关闭池化或超出池化范围时自动使用系统分配器。
     /// 存储策略由 Invoker 类型在编译期确定，执行与销毁均无需运行时存储类型判断。
     class Payload : public Immovable<Payload> {
         using Invoke = void (*)(Payload&, Work&, Worker&, Executor&, Work*&) noexcept;
@@ -217,24 +217,25 @@ public:
     public:
         Payload() = delete;
 
+        /// @brief 是否需要外部存储；具体分配路径由全局内存池决定。
         template <typename T>
         static constexpr bool uses_heap = sizeof(T) > k_buffer_size || alignof(T) > alignof(std::max_align_t);
 
         template <typename T>
         static constexpr bool valid_type = std::is_nothrow_destructible_v<T> &&
-            requires(T& payload,
-                     const T& const_payload,
-                     Work& work,
-                     Worker& worker,
-                     Executor& executor,
-                     Work*& cache,
-                     std::ostream& os) {
-                { payload.invoke(work, worker, executor, cache) } noexcept -> std::same_as<void>;
-                { const_payload.dump(std::as_const(work), os) } -> std::same_as<void>;
-                { T::TYPE } -> std::convertible_to<TaskType>;
-                { T::PROPERTIES } -> std::convertible_to<Properties::type>;
-                { T::CONTROL } -> std::convertible_to<Control::type>;
-            };
+                                           requires(T& payload,
+                                                    const T& const_payload,
+                                                    Work& work,
+                                                    Worker& worker,
+                                                    Executor& executor,
+                                                    Work*& cache,
+                                                    std::ostream& os) {
+                                               { payload.invoke(work, worker, executor, cache) } noexcept -> std::same_as<void>;
+                                               { const_payload.dump(std::as_const(work), os) } -> std::same_as<void>;
+                                               { T::TYPE } -> std::convertible_to<TaskType>;
+                                               { T::PROPERTIES } -> std::convertible_to<Properties::type>;
+                                               { T::CONTROL } -> std::convertible_to<Control::type>;
+                                           };
 
         template <typename T, typename... Args>
             requires (valid_type<T> && std::constructible_from<T, Args&&...>)
@@ -242,7 +243,7 @@ public:
             : m_invoke{&_invoke<T>}
             , m_operations{std::addressof(operations<T>)} {
             if constexpr (uses_heap<T>) {
-                _set_large_ptr(::new T(std::forward<Args>(args)...));
+                _set_large_ptr(tfl::create<T>(std::forward<Args>(args)...));
             } else {
                 std::construct_at(reinterpret_cast<T*>(m_buffer), std::forward<Args>(args)...);
             }
@@ -337,7 +338,7 @@ public:
         template <typename T>
         static void _destroy(Payload& payload) noexcept {
             if constexpr (uses_heap<T>) {
-                ::delete payload.template _target<T>();
+                tfl::destroy(payload.template _target<T>());
             } else {
                 std::destroy_at(payload.template _target<T>());
             }
@@ -1519,7 +1520,7 @@ inline void Semaphore::_release(Work*& out_first, Work*& out_last, std::size_t c
 /// 两种形式均须满足 noexcept 调用要求，优先调用带调度上下文的形式。
 ///
 /// @tparam Preempted 是否在完成后恢复当前锚点。
-/// @note 对象由调用栈直接管理，绝不能通过 destroy_work() 或 Work 对象池回收。
+/// @note 对象由调用栈直接管理，绝不能通过 tfl::destroy() 回收。
 /// @note Invoker 必须适配 Payload 的内联缓冲区，确保锚点构造不发生堆分配。
 template <bool Preempted = false>
 class AnchorWork final : public Work {
@@ -1548,9 +1549,9 @@ class AnchorWork final : public Work {
             : TopologyStorage{executor, parent_topology}
             , m_callback(std::forward<F>(callback)) {
             static_assert(!Work::Payload::template uses_heap<Invoker<C>>,
-                "AnchorWork requires inline payload storage without heap allocation. "
-                "Increase TFL_WORK_PAYLOAD_SIZE or reduce the callback size/alignment."
-                );
+                          "AnchorWork requires inline payload storage without heap allocation. "
+                          "Increase TFL_WORK_PAYLOAD_SIZE or reduce the callback size/alignment."
+                          );
         }
 
         void invoke(Work& work, Worker& worker, Executor& executor, Work*& cache) noexcept {
@@ -1580,36 +1581,4 @@ public:
         : Work{std::in_place_type<Invoker<std::decay_t<C>>>, static_cast<Work*>(nullptr), executor, nullptr, std::forward<C>(callback)} {}
 };
 
-// ============================================================================
-// Work Lifetime：统一创建/销毁入口
-// ============================================================================
-
-// ============================================================================
-// Work Lifetime：统一创建/销毁入口
-// ============================================================================
-
-template <typename... Args>
-    requires std::constructible_from<Work, Args...>
-[[nodiscard]] TFL_FORCE_INLINE Work* create_work(Args&&... args) {
-    auto return_block = [](void* p) noexcept {
-        default_memory_pool.deallocate<sizeof(Work), alignof(Work)>(p);
-    };
-
-    std::unique_ptr<void, decltype(return_block)> storage{
-        default_memory_pool.allocate<sizeof(Work), alignof(Work)>()
-    };
-
-    Work* work = std::construct_at(static_cast<Work*>(storage.get()), std::forward<Args>(args)...);
-    (void)storage.release();
-    return work;
-}
-
-TFL_FORCE_INLINE void destroy_work(Work* work) noexcept {
-    if (!work) {
-        return;
-    }
-
-    std::destroy_at(work);
-    default_memory_pool.deallocate<sizeof(Work), alignof(Work)>(work);
-}
 }  // namespace tfl

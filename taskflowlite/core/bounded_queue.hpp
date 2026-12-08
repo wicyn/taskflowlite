@@ -2,7 +2,6 @@
 /// @brief 单 Owner、多 Stealer 的有界工作窃取队列。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-05-28
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 

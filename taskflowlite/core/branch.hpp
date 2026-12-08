@@ -2,7 +2,6 @@
 /// @brief 条件分支控制器 Branch / MultiBranch —— DAG 内的运行时动态路由。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-05-28
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 

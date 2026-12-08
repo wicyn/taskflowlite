@@ -2,7 +2,6 @@
 /// @brief 临时任务结果存储，支持普通值、左值引用与 void。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-08-02
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 

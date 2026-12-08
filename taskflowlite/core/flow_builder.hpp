@@ -2,7 +2,6 @@
 /// @brief DAG 任务图公共构建接口。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-07-27
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 
@@ -717,7 +716,7 @@ inline TaskObject<Gh> FlowBuilder::emplace_object(Tuple&& args, P&& pred) {
 
         // 原地构造的持有者也可能借用当前图；在插入前检查并销毁非法节点。
         if (std::addressof(detail::to_graph(object)) == std::addressof(m_graph)) [[unlikely]] {
-            destroy_work(work);
+            tfl::destroy(work);
             TFL_THROW(Exception{"FlowBuilder::emplace_object: module cannot reference its own graph."});
         }
 

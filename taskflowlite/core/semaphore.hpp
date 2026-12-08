@@ -2,7 +2,6 @@
 /// @brief 任务级信号量 Semaphore —— 通过配额控制任务并发度，配额不足时挂起任务。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-09-18
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 

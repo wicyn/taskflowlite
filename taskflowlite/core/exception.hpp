@@ -2,7 +2,6 @@
 /// @brief 框架异常类 Exception / TraceException —— 自动捕获源码位置与调用栈。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-05-28
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 

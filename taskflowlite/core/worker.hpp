@@ -2,7 +2,6 @@
 /// @brief 工作线程实体 Worker、只读视图 WorkerView 和生命周期钩子 WorkerHandler。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-05-28
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 

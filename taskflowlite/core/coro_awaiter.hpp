@@ -2,7 +2,6 @@
 /// @brief CoroAwaiter —— 自定义 Coroutine 操作的挂起适配器。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-10-21
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 

@@ -2,7 +2,6 @@
 /// @brief Work 节点工厂函数族。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-05-28
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 
@@ -29,7 +28,7 @@ namespace tfl {
 /// @param graph 节点所属物理 Graph。
 /// @return 创建完成的 Work。
 [[nodiscard]] inline Work* make_placeholder(const Graph* graph) {
-    return create_work(
+    return tfl::create<Work>(
         std::in_place_type<PlaceholderInvoker>,
         graph
         );
@@ -46,7 +45,7 @@ template <typename F>
 [[nodiscard]] Work* make_basic(const Graph* graph, F&& func) {
     using Invoker = BasicInvoker<std::decay_t<F>>;
 
-    return create_work(
+    return tfl::create<Work>(
         std::in_place_type<Invoker>,
         graph,
         std::forward<F>(func)
@@ -66,7 +65,7 @@ template <typename F>
 [[nodiscard]] Work* make_branch(const Graph* graph, F&& func) {
     using Invoker = BranchInvoker<std::decay_t<F>>;
 
-    return create_work(
+    return tfl::create<Work>(
         std::in_place_type<Invoker>,
         graph,
         std::forward<F>(func)
@@ -86,7 +85,7 @@ template <typename F>
 [[nodiscard]] Work* make_multi_branch(const Graph* graph, F&& func) {
     using Invoker = MultiBranchInvoker<std::decay_t<F>>;
 
-    return create_work(
+    return tfl::create<Work>(
         std::in_place_type<Invoker>,
         graph,
         std::forward<F>(func)
@@ -106,7 +105,7 @@ template <typename F>
 [[nodiscard]] Work* make_jump(const Graph* graph, F&& func) {
     using Invoker = JumpInvoker<std::decay_t<F>>;
 
-    return create_work(
+    return tfl::create<Work>(
         std::in_place_type<Invoker>,
         graph,
         std::forward<F>(func)
@@ -126,7 +125,7 @@ template <typename F>
 [[nodiscard]] Work* make_multi_jump(const Graph* graph, F&& func) {
     using Invoker = MultiJumpInvoker<std::decay_t<F>>;
 
-    return create_work(
+    return tfl::create<Work>(
         std::in_place_type<Invoker>,
         graph,
         std::forward<F>(func)
@@ -144,7 +143,7 @@ template <typename F>
 [[nodiscard]] Work* make_runtime(const Graph* graph, F&& func) {
     using Invoker = RuntimeInvoker<std::decay_t<F>>;
 
-    return create_work(
+    return tfl::create<Work>(
         std::in_place_type<Invoker>,
         graph,
         std::forward<F>(func)
@@ -162,7 +161,7 @@ template <typename F>
 [[nodiscard]] Work* make_subflow(const Graph* graph, F&& func) {
     using Invoker = SubFlowInvoker<std::decay_t<F>>;
 
-    return create_work(
+    return tfl::create<Work>(
         std::in_place_type<Invoker>,
         graph,
         std::forward<F>(func)
@@ -182,7 +181,7 @@ template <typename F>
 [[nodiscard]] Work* make_coro(const Graph* graph, F&& func) {
     using Invoker = CoroInvoker<std::decay_t<F>>;
 
-    return create_work(
+    return tfl::create<Work>(
         std::in_place_type<Invoker>,
         graph,
         std::forward<F>(func)
@@ -204,7 +203,7 @@ template <mutable_graph_holder Gh, module_predicate P>
 [[nodiscard]] Work* make_module(const Graph* graph, Gh&& graph_holder, P&& pred) {
     using Invoker = ModuleInvoker<detail::captured_t<Gh>, std::decay_t<P>>;
 
-    return create_work(
+    return tfl::create<Work>(
         std::in_place_type<Invoker>,
         graph,
         std::forward<Gh>(graph_holder),
@@ -225,7 +224,7 @@ template <typename F, typename... Args>
 [[nodiscard]] std::pair<Work*, F&> make_basic_object(const Graph* graph, Args&&... args) {
     using Invoker = BasicInvoker<F>;
 
-    Work* work = create_work(
+    Work* work = tfl::create<Work>(
         std::in_place_type<Invoker>,
         graph,
         std::in_place,
@@ -248,7 +247,7 @@ template <typename F, typename... Args>
 [[nodiscard]] std::pair<Work*, F&> make_branch_object(const Graph* graph, Args&&... args) {
     using Invoker = BranchInvoker<F>;
 
-    Work* work = create_work(
+    Work* work = tfl::create<Work>(
         std::in_place_type<Invoker>,
         graph,
         std::in_place,
@@ -271,7 +270,7 @@ template <typename F, typename... Args>
 [[nodiscard]] std::pair<Work*, F&> make_multi_branch_object(const Graph* graph, Args&&... args) {
     using Invoker = MultiBranchInvoker<F>;
 
-    Work* work = create_work(
+    Work* work = tfl::create<Work>(
         std::in_place_type<Invoker>,
         graph,
         std::in_place,
@@ -294,7 +293,7 @@ template <typename F, typename... Args>
 [[nodiscard]] std::pair<Work*, F&> make_jump_object(const Graph* graph, Args&&... args) {
     using Invoker = JumpInvoker<F>;
 
-    Work* work = create_work(
+    Work* work = tfl::create<Work>(
         std::in_place_type<Invoker>,
         graph,
         std::in_place,
@@ -318,7 +317,7 @@ template <typename F, typename... Args>
 [[nodiscard]] std::pair<Work*, F&> make_multi_jump_object(const Graph* graph, Args&&... args) {
     using Invoker = MultiJumpInvoker<F>;
 
-    Work* work = create_work(
+    Work* work = tfl::create<Work>(
         std::in_place_type<Invoker>,
         graph,
         std::in_place,
@@ -341,7 +340,7 @@ template <typename F, typename... Args>
 [[nodiscard]] std::pair<Work*, F&> make_runtime_object(const Graph* graph, Args&&... args) {
     using Invoker = RuntimeInvoker<F>;
 
-    Work* work = create_work(
+    Work* work = tfl::create<Work>(
         std::in_place_type<Invoker>,
         graph,
         std::in_place,
@@ -364,7 +363,7 @@ template <typename F, typename... Args>
 [[nodiscard]] std::pair<Work*, F&> make_subflow_object(const Graph* graph, Args&&... args) {
     using Invoker = SubFlowInvoker<F>;
 
-    Work* work = create_work(
+    Work* work = tfl::create<Work>(
         std::in_place_type<Invoker>,
         graph,
         std::in_place,
@@ -387,7 +386,7 @@ template <typename F, typename... Args>
 [[nodiscard]] std::pair<Work*, F&> make_coro_object(const Graph* graph, Args&&... args) {
     using Invoker = CoroInvoker<F>;
 
-    Work* work = create_work(
+    Work* work = tfl::create<Work>(
         std::in_place_type<Invoker>,
         graph,
         std::in_place,
@@ -413,7 +412,7 @@ template <typename Gh, module_predicate P, typename... Args>
 [[nodiscard]] std::pair<Work*, Gh&> make_module_object(const Graph* graph, P&& pred, Args&&... args) {
     using Invoker = ModuleInvoker<Gh, std::decay_t<P>>;
 
-    Work* work = create_work(
+    Work* work = tfl::create<Work>(
         std::in_place_type<Invoker>,
         graph,
         std::in_place,
@@ -443,7 +442,7 @@ template <typename F>
 [[nodiscard]] Work* make_silent_async_basic(Work* parent, Executor& executor, Topology* parent_topology, F&& func) {
     using Invoker = SilentAsyncBasicInvoker<std::decay_t<F>>;
 
-    return create_work(
+    return tfl::create<Work>(
         std::in_place_type<Invoker>,
         parent,
         executor,
@@ -465,7 +464,7 @@ template <typename F>
 [[nodiscard]] Work* make_silent_async_runtime(Work* parent, Executor& executor, Topology* parent_topology, F&& func) {
     using Invoker = SilentAsyncRuntimeInvoker<std::decay_t<F>>;
 
-    return create_work(
+    return tfl::create<Work>(
         std::in_place_type<Invoker>,
         parent,
         executor,
@@ -487,7 +486,7 @@ template <typename F>
 [[nodiscard]] Work* make_silent_async_subflow(Work* parent, Executor& executor, Topology* parent_topology, F&& func) {
     using Invoker = SilentAsyncSubFlowInvoker<std::decay_t<F>>;
 
-    return create_work(
+    return tfl::create<Work>(
         std::in_place_type<Invoker>,
         parent,
         executor,
@@ -509,7 +508,7 @@ template <typename F>
 [[nodiscard]] Work* make_silent_async_coro(Work* parent, Executor& executor, Topology* parent_topology, F&& func) {
     using Invoker = SilentAsyncCoroInvoker<std::decay_t<F>>;
 
-    return create_work(
+    return tfl::create<Work>(
         std::in_place_type<Invoker>,
         parent,
         executor,
@@ -535,7 +534,7 @@ template <mutable_graph_holder Gh, module_predicate P, callback C>
 [[nodiscard]] Work* make_silent_async_module(Work* parent, Executor& executor, Topology* parent_topology, Gh&& graph_holder, P&& pred, C&& callback) {
     using Invoker = SilentAsyncModuleInvoker<detail::captured_t<Gh>, std::decay_t<P>, std::decay_t<C>>;
 
-    return create_work(
+    return tfl::create<Work>(
         std::in_place_type<Invoker>,
         parent,
         executor,
@@ -565,7 +564,7 @@ template <typename F>
 [[nodiscard]] std::pair<Work*, ResultSlot<basic_return_t<F>>*> make_async_basic(Work* parent, Executor& executor, Topology* parent_topology, F&& func) {
     using Invoker = AsyncBasicInvoker<std::decay_t<F>>;
 
-    Work* work = create_work(
+    Work* work = tfl::create<Work>(
         std::in_place_type<Invoker>,
         parent,
         executor,
@@ -589,7 +588,7 @@ template <typename F>
 [[nodiscard]] std::pair<Work*, ResultSlot<runtime_return_t<F>>*> make_async_runtime(Work* parent, Executor& executor, Topology* parent_topology, F&& func) {
     using Invoker = AsyncRuntimeInvoker<std::decay_t<F>>;
 
-    Work* work = create_work(
+    Work* work = tfl::create<Work>(
         std::in_place_type<Invoker>,
         parent,
         executor,
@@ -613,7 +612,7 @@ template <typename F>
 [[nodiscard]] std::pair<Work*, ResultSlot<subflow_return_t<F>>*> make_async_subflow(Work* parent, Executor& executor, Topology* parent_topology, F&& func) {
     using Invoker = AsyncSubFlowInvoker<std::decay_t<F>>;
 
-    Work* work = create_work(
+    Work* work = tfl::create<Work>(
         std::in_place_type<Invoker>,
         parent,
         executor,
@@ -637,7 +636,7 @@ template <typename F>
 [[nodiscard]] std::pair<Work*, ResultSlot<coro_result_t<F>>*> make_async_coro(Work* parent, Executor& executor, Topology* parent_topology, F&& func) {
     using Invoker = AsyncCoroInvoker<std::decay_t<F>>;
 
-    Work* work = create_work(
+    Work* work = tfl::create<Work>(
         std::in_place_type<Invoker>,
         parent,
         executor,
@@ -667,7 +666,7 @@ template <mutable_graph_holder Gh, module_predicate P, callback C>
 [[nodiscard]] std::pair<Work*, ResultSlot<void>*> make_async_module(Work* parent, Executor& executor, Topology* parent_topology, Gh&& graph_holder, P&& pred, C&& callback) {
     using Invoker = AsyncModuleInvoker<detail::captured_t<Gh>, std::decay_t<P>, std::decay_t<C>>;
 
-    Work* work = create_work(
+    Work* work = tfl::create<Work>(
         std::in_place_type<Invoker>,
         parent,
         executor,
@@ -699,7 +698,7 @@ template <typename F>
 [[nodiscard]] std::pair<Work*, ResultSlot<basic_return_t<F>>*> make_async_task_basic(Executor& executor, F&& func) {
     using Invoker = AsyncTaskBasicInvoker<std::decay_t<F>>;
 
-    Work* work = create_work(
+    Work* work = tfl::create<Work>(
         std::in_place_type<Invoker>,
         static_cast<Work*>(nullptr),
         executor,
@@ -721,7 +720,7 @@ template <typename F>
 [[nodiscard]] std::pair<Work*, ResultSlot<runtime_return_t<F>>*> make_async_task_runtime(Executor& executor, F&& func) {
     using Invoker = AsyncTaskRuntimeInvoker<std::decay_t<F>>;
 
-    Work* work = create_work(
+    Work* work = tfl::create<Work>(
         std::in_place_type<Invoker>,
         static_cast<Work*>(nullptr),
         executor,
@@ -743,7 +742,7 @@ template <typename F>
 [[nodiscard]] std::pair<Work*, ResultSlot<subflow_return_t<F>>*> make_async_task_subflow(Executor& executor, F&& func) {
     using Invoker = AsyncTaskSubFlowInvoker<std::decay_t<F>>;
 
-    Work* work = create_work(
+    Work* work = tfl::create<Work>(
         std::in_place_type<Invoker>,
         static_cast<Work*>(nullptr),
         executor,
@@ -765,7 +764,7 @@ template <typename F>
 [[nodiscard]] std::pair<Work*, ResultSlot<coro_result_t<F>>*> make_async_task_coro(Executor& executor, F&& func) {
     using Invoker = AsyncTaskCoroInvoker<std::decay_t<F>>;
 
-    Work* work = create_work(
+    Work* work = tfl::create<Work>(
         std::in_place_type<Invoker>,
         static_cast<Work*>(nullptr),
         executor,
@@ -793,7 +792,7 @@ template <mutable_graph_holder Gh, module_predicate P, callback C>
 [[nodiscard]] std::pair<Work*, ResultSlot<void>*> make_async_task_module(Executor& executor, Gh&& graph_holder, P&& pred, C&& callback) {
     using Invoker = AsyncTaskModuleInvoker<detail::captured_t<Gh>, std::decay_t<P>, std::decay_t<C>>;
 
-    Work* work = create_work(
+    Work* work = tfl::create<Work>(
         std::in_place_type<Invoker>,
         static_cast<Work*>(nullptr),
         executor,
@@ -818,7 +817,7 @@ template <typename F, typename... Args>
 [[nodiscard]] std::tuple<Work*, ResultSlot<basic_return_t<F>>*, F&> make_async_task_basic_object(Executor& executor, Args&&... args) {
     using Invoker = AsyncTaskBasicInvoker<F>;
 
-    Work* work = create_work(
+    Work* work = tfl::create<Work>(
         std::in_place_type<Invoker>,
         static_cast<Work*>(nullptr),
         executor,
@@ -843,7 +842,7 @@ template <typename F, typename... Args>
 [[nodiscard]] std::tuple<Work*, ResultSlot<runtime_return_t<F>>*, F&> make_async_task_runtime_object(Executor& executor, Args&&... args) {
     using Invoker = AsyncTaskRuntimeInvoker<F>;
 
-    Work* work = create_work(
+    Work* work = tfl::create<Work>(
         std::in_place_type<Invoker>,
         static_cast<Work*>(nullptr),
         executor,
@@ -868,7 +867,7 @@ template <typename F, typename... Args>
 [[nodiscard]] std::tuple<Work*, ResultSlot<subflow_return_t<F>>*, F&> make_async_task_subflow_object(Executor& executor, Args&&... args) {
     using Invoker = AsyncTaskSubFlowInvoker<F>;
 
-    Work* work = create_work(
+    Work* work = tfl::create<Work>(
         std::in_place_type<Invoker>,
         static_cast<Work*>(nullptr),
         executor,
@@ -893,7 +892,7 @@ template <typename F, typename... Args>
 [[nodiscard]] std::tuple<Work*, ResultSlot<coro_result_t<F>>*, F&> make_async_task_coro_object(Executor& executor, Args&&... args) {
     using Invoker = AsyncTaskCoroInvoker<F>;
 
-    Work* work = create_work(
+    Work* work = tfl::create<Work>(
         std::in_place_type<Invoker>,
         static_cast<Work*>(nullptr),
         executor,
@@ -926,7 +925,7 @@ template <typename Gh, module_predicate P, callback C, typename... Args>
 [[nodiscard]] std::tuple<Work*, ResultSlot<void>*, Gh&> make_async_task_module_object(Executor& executor, P&& pred, C&& callback, Args&&... args) {
     using Invoker = AsyncTaskModuleInvoker<Gh, std::decay_t<P>, std::decay_t<C>>;
 
-    Work* work = create_work(
+    Work* work = tfl::create<Work>(
         std::in_place_type<Invoker>,
         static_cast<Work*>(nullptr),
         executor,

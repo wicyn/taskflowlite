@@ -2,7 +2,6 @@
 /// @brief 框架使用的基础类型、策略基类和源码位置包装工具。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-05-28
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 

@@ -2,7 +2,6 @@
 /// @brief 强制跳转控制器 Jump / MultiJump —— DAG 内的运行时抢占式路由。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-05-28
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 

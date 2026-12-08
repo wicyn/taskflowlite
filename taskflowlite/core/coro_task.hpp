@@ -2,7 +2,6 @@
 /// @brief CoroTask —— Coroutine Frame、结果存储与 Promise 管理。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-10-03
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 
@@ -173,11 +172,18 @@ private:
         }
     }
 
-    /// @brief 子协程最终挂起时对称转移到父协程；根协程转移到 noop_coroutine。
+    /// @brief 子协程对称转移到父协程；根协程通知当前 Invoker 已完成。
+    /// @note 正常返回和未处理异常均经过此处；完成不代表执行成功。
     struct FinalAwaiter : std::suspend_always {
         [[nodiscard]] std::coroutine_handle<> await_suspend(handle_type handle) const noexcept {
-            auto continuation = handle.promise().m_continuation;
-            return continuation ? continuation : std::noop_coroutine();
+            auto& promise = handle.promise();
+            if (auto continuation = promise.m_continuation) {
+                return continuation;
+            }
+
+            TFL_ASSERT(promise.m_coro.m_completion_flag);
+            *promise.m_coro.m_completion_flag = true;
+            return std::noop_coroutine();
         }
     };
 

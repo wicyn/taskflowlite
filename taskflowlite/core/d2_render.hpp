@@ -2,7 +2,6 @@
 /// @brief D2 可视化渲染器 D2Renderer —— Work / Graph 的图形导出。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-05-28
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 

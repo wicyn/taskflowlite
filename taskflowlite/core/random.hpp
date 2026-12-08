@@ -2,7 +2,6 @@
 /// @brief SplitMix64 伪随机数生成器 —— 用于 Work-Stealing 的受害者选择。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-05-28
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 

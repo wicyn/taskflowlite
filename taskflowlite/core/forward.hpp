@@ -2,7 +2,6 @@
 /// @brief 框架公开类型、内部协作类型及 Work Invoker 的前向声明。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-05-28
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 

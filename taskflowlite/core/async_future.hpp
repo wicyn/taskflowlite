@@ -2,7 +2,6 @@
 /// @brief AsyncFuture —— 异步任务结果、生命周期与协作式停止控制的共享句柄。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-08-09
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 
@@ -399,7 +398,7 @@ void AsyncFuture<R>::_decrement_ref() noexcept {
     m_result = nullptr;
 
     if (work && work->m_topology->_decrement_ref()) {
-        destroy_work(work);
+        tfl::destroy(work);
     }
 }
 

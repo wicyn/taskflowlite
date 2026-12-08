@@ -10,7 +10,9 @@
 #include <array>
 #include <bit>
 #include <cstddef>
+#include <memory>
 #include <new>
+#include <type_traits>
 #include <utility>
 
 #include "block_pool.hpp"
@@ -225,5 +227,61 @@ inline DefaultMemoryPool default_memory_pool;
 #else
 inline constexpr SystemAllocator default_memory_pool;
 #endif
+
+// ============================================================================
+// Global object lifetime
+// ============================================================================
+
+/// @brief 通过全局内存分配入口申请存储并原位构造对象。
+/// @tparam T 完整、可构造及可析构的非数组对象类型，不允许 const 或 volatile 限定。
+/// @tparam Args 对象构造参数类型。
+/// @param args 转发给 T 构造函数的参数。
+/// @return 指向已构造对象的非空指针。
+/// @note 对象尺寸、对齐要求及分配路径均在编译期确定。
+/// @note 构造失败时自动归还原始存储。
+/// @note 支持跨线程创建和销毁，但不负责对象自身的并发访问同步。
+/// @warning 返回的对象必须通过匹配类型的 destroy() 销毁，不得使用 delete。
+template <typename T, typename... Args>
+    requires std::is_object_v<T> && (!std::is_array_v<T>) &&
+             (!std::is_const_v<T>) && (!std::is_volatile_v<T>) &&
+             (requires { sizeof(T); }) && std::is_destructible_v<T> &&
+             std::is_constructible_v<T, Args&&...>
+[[nodiscard]] TFL_FORCE_INLINE T* create(Args&&... args) {
+    auto return_block = [](void* pointer) noexcept {
+        default_memory_pool.deallocate<sizeof(T), alignof(T)>(pointer);
+    };
+
+    std::unique_ptr<void, decltype(return_block)> storage{
+        default_memory_pool.allocate<sizeof(T), alignof(T)>()
+    };
+
+    T* object = std::construct_at(static_cast<T*>(storage.get()), std::forward<Args>(args)...);
+    (void)storage.release();
+    return object;
+}
+
+/// @brief 销毁对象并通过全局内存分配入口归还存储；nullptr 直接忽略。
+/// @tparam T 与创建时完全一致的对象类型。
+/// @param object 待销毁对象的原始地址。
+/// @note 支持跨线程销毁，无须访问创建对象的线程。
+/// @note 析构函数抛出异常时，仍通过 RAII 自动归还原始存储。
+/// @pre object 为空，或由 create<T>() 创建且尚未销毁。
+/// @warning 不得传入栈对象、基类子对象或其他分配器创建的对象。
+template <typename T>
+    requires std::is_object_v<T> && (!std::is_array_v<T>) &&
+             (!std::is_const_v<T>) && (!std::is_volatile_v<T>) &&
+             (requires { sizeof(T); }) && std::is_destructible_v<T>
+TFL_FORCE_INLINE void destroy(T* object) noexcept(std::is_nothrow_destructible_v<T>) {
+    if (object) {
+        auto return_block = [](void* pointer) noexcept {
+            default_memory_pool.deallocate<sizeof(T), alignof(T)>(pointer);
+        };
+
+        std::unique_ptr<void, decltype(return_block)> storage{object};
+
+        // 直接调用析构函数，保留 T 的异常约定。
+        object->~T();
+    }
+}
 
 }  // namespace tfl

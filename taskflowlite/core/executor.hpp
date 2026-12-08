@@ -2,7 +2,6 @@
 /// @brief Executor —— Worker 线程、任务队列、拓扑生命周期与 work-stealing 调度器。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-05-28
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 
@@ -751,7 +750,7 @@ private:
 
     /// @brief 完成 SilentAsync Work，销毁节点并结束其父 slot 或顶层 topology 生命周期.
     ///
-    /// SilentAsync 不持有外部 AsyncFuture 强引用，执行结束后立即 `destroy_work()`；
+    /// SilentAsync 不持有外部 AsyncFuture 强引用，执行结束后立即 `tfl::destroy()`；
     /// 若存在 parent 则归还 parent slot，否则递减 Executor 的顶层 topology 计数.
     ///
     /// @param w 已完成的 SilentAsync Work.
@@ -1736,7 +1735,7 @@ TFL_FORCE_INLINE void Executor::_tear_down_silent_async_task(Work& w, Worker& wr
     Work* const parent = w.m_parent;
 
     // parent 已提前保存；SilentAsync 没有外部强引用，当前执行结束后即可立即回收 Work。
-    destroy_work(std::addressof(w));
+    tfl::destroy(std::addressof(w));
 
     if (parent) {
         _schedule_parent(parent, wr, cache);
@@ -1798,7 +1797,7 @@ TFL_FORCE_INLINE void Executor::_tear_down_async_task(Work& w, Worker& wr, Work*
     // 释放本次执行持有的一份强引用；若没有外部 AsyncTask 句柄继续持有，
     // 当前线程可能成为最后一个引用释放者并立即销毁 Work。
     if (topology->_decrement_ref()) {
-        destroy_work(std::addressof(w));
+        tfl::destroy(std::addressof(w));
     }
 
     // 上一步可能已经销毁 w，因此从这里开始禁止再次访问 w，只使用提前缓存的 parent。

@@ -2,7 +2,6 @@
 /// @brief 运行时动态子图构建器。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-08-02
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 

@@ -2,7 +2,6 @@
 /// @brief Work 节点工厂函数前置声明。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-08-16
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 

@@ -2,7 +2,6 @@
 /// @brief 执行拓扑 Topology —— 任务图运行实例的生命周期与状态机。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-05-28
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 

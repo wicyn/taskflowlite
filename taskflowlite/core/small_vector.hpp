@@ -2,7 +2,6 @@
 /// @brief LLVM SmallVector 设计取向的独立单头文件实现；N == 0 时为纯堆模式。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-09-06
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 ///

@@ -1,4 +1,11 @@
-﻿#pragma once
+﻿/// @file work_storage.hpp
+/// @brief 异步任务的拓扑状态与结果存储，提供 TopologyStorage 和 ResultStorage。
+/// @author wicyn
+/// @contact https://github.com/wicyn
+/// @license MIT
+/// @copyright Copyright (c) 2026 wicyn
+
+#pragma once
 
 #include <memory>
 #include <type_traits>
@@ -90,4 +97,4 @@ private:
     TFL_NO_UNIQUE_ADDRESS ResultSlot<R> m_result;
 };
 
-} // namespace tfl
+}  // namespace tfl

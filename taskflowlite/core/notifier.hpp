@@ -2,7 +2,6 @@
 /// @brief 原子 wait/notify 唤醒原语 —— 两阶段协议消除 Lost Wake-up。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-05-28
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 

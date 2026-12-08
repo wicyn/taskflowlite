@@ -2,7 +2,6 @@
 /// @brief 基于原子发布链和原子消费门的共享 Work 调度栈。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-09-20
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 

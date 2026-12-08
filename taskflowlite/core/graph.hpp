@@ -2,7 +2,6 @@
 /// @brief 任务图容器 Graph —— Work 节点的物理存储与生命周期管理。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-05-28
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 
@@ -77,7 +76,7 @@ private:
 
     /// @brief 销毁 Graph 及其当前拥有的全部 Work。
     ///
-    /// 析构时统一调用 `clear()`；节点最终通过 `destroy_work()` 进入统一销毁路径。
+    /// 析构时统一调用 `clear()`；节点最终通过 `tfl::destroy()` 进入统一销毁路径。
     ~Graph() noexcept;
 
     // ---- 迭代器 ----
@@ -195,7 +194,7 @@ private:
     /// @param work 已创建完成的 Work；必须非空且 `work->m_graph == this`。
     /// @return `work`。
     /// @throws std::bad_alloc 节点指针数组扩容失败。
-    /// @note 插入失败时由本函数通过 `destroy_work()` 销毁传入节点。
+    /// @note 插入失败时由本函数通过 `tfl::destroy()` 销毁传入节点。
     [[nodiscard]] Work* emplace(Work* work);
 
     /// @brief 线性查找节点，找到后以 swap-with-last 移除并销毁。
@@ -253,7 +252,7 @@ inline Graph& Graph::operator=(Graph&& other) noexcept {
 
 inline void Graph::clear() noexcept {
     for (Work* work : m_works) {
-        destroy_work(work);
+        tfl::destroy(work);
     }
     m_works.clear();
 }
@@ -268,7 +267,7 @@ inline Work* Graph::emplace(Work* work) {
     TFL_TRY {
         m_works.push_back(work);
     } TFL_CATCH_ALL {
-        destroy_work(work);
+        tfl::destroy(work);
         TFL_RETHROW();
     }
     return work;
@@ -278,7 +277,7 @@ inline void Graph::erase(Work* const work) noexcept {
     Work* extracted = extract(work);
 
     if (extracted) {
-        destroy_work(extracted);
+        tfl::destroy(extracted);
     }
 }
 

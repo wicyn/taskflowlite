@@ -2,7 +2,6 @@
 /// @brief 基于 atomic_flag 的轻量自旋互斥锁。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-09-18
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 

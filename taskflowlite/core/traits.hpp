@@ -1,9 +1,7 @@
-﻿
-/// @file traits.hpp
+﻿/// @file traits.hpp
 /// @brief 类型概念与萃取 —— 框架的 C++20 concepts 集中定义。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-03-02
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 

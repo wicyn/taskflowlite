@@ -2,7 +2,6 @@
 /// @brief AsyncTask —— 单次启动异步任务的配置、共享生命周期、依赖启动与结果访问句柄。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-05-28
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 

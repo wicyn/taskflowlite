@@ -2,7 +2,6 @@
 /// @brief 词法作用域显式异常锚点。
 /// @author wicyn
 /// @contact https://github.com/wicyn
-/// @date 2026-08-30
 /// @license MIT
 /// @copyright Copyright (c) 2026 wicyn
 
