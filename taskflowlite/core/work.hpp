@@ -112,12 +112,6 @@ public:
 
         /// @brief 所有占用高位的属性与独占运行状态标志。
         static constexpr type FLAG_MASK = IMPLICIT_ANCHOR | PREEMPTED | STRONG;
-
-        /// @brief 原有 32 位属性编码中预留的低位掩码。
-        static constexpr type JOIN_WEIGHT_MASK = ~FLAG_MASK;
-
-        /// @brief 原有低位编码可表示的最大值。
-        static constexpr type JOIN_WEIGHT_MAX = JOIN_WEIGHT_MASK;
     };
 
     /// @brief Work 自身需要原子并发访问的控制标志位。
