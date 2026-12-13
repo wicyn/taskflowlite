@@ -30,7 +30,7 @@ npm run preview -- --base=/taskflowlite/ --host 127.0.0.1 --port 4173 --strictPo
 | 示例 | 完整 C++ 源码来自 `../examples/`。按连续两位编号新增文件并在 `src/catalog.js` 增加双语索引、难度和预期行为。首页的三个独立程序位于 `src/snippets.js`。 |
 | 性能 | 从两份 README 交叉检查历史表，另从 `data/` 的原始输出生成测量值。更换机器或提交时保留独立记录，更新生成脚本、`src/performance.js` 的环境和对应测试。不要把不同条件的数据拼成一组比值。 |
 
-版本号来自 `taskflowlite/taskflowlite.hpp`。只有 `HEAD` 恰好对应同版本的 `vX.Y.Z` 标签才标为正式版。项目页从当前提交可达的最近三个版本标签读取双语 README 快照，不把当前 API 冒充为旧版 API。浅克隆或没有 Git 元数据时归档可能缺失；要恢复历史，可在浅克隆中执行 `git fetch --unshallow --tags`。构建生成的 `src/generated/`、`public/d2.svg` 和 `dist/` 不入库。
+网站不展示库版本号或发布状态。项目页的“历史文档”从当前提交可达的最近三个版本标签读取双语 README 快照，显示提交日期，保留原有归档链接。浅克隆或没有 Git 元数据时归档可能缺失；要恢复历史，可在浅克隆中执行 `git fetch --unshallow --tags`。构建生成的 `src/generated/`、`public/d2.svg` 和 `dist/` 不入库。
 
 ## 验证
 
@@ -71,4 +71,4 @@ cmake --build build/website-cpp --config Release --target bench_site
 
 1. 在仓库 **Settings → Pages → Build and deployment** 将 **Source** 设为 **GitHub Actions**，确认允许 `github-pages` 环境从 `main` 部署。
 2. 提交网站源码、锁文件、根 README 及 [发布工作流](../.github/workflows/website.yml)。PR 只做检查；推送到 `main` 或在 `main` 手动运行 **Website** 后，全部检查通过才会上传 `website/dist/` 并部署。
-3. 在 Actions 的 `deploy` 任务查看实际 URL，核对首页、`#/guide/start` 和 `#/lab/graph`。如果给现有提交补打标签，手动重新运行工作流以刷新版本。仅部署任务申请 Pages 写入和 OIDC 权限。
+3. 在 Actions 的 `deploy` 任务查看实际 URL，核对首页、`#/guide/start` 和 `#/lab/graph`。如果给现有提交补打标签，手动重新运行工作流以刷新文档归档。仅部署任务申请 Pages 写入和 OIDC 权限。

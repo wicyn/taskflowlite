@@ -1,6 +1,13 @@
 # TaskflowLite overview image
 
-Target: [taskflowlite-overview.png](taskflowlite-overview.png), embedded in both repository READMEs.
+Both READMEs use [the deep-sea overview](taskflowlite-overview.png).
+Keep the [three-node cube](taskflowlite-logo.svg) to the left of the wordmark, with mint at the top,
+blue at lower left and indigo at lower right. The [compact website mark](../../website/src/logo.svg)
+uses slightly heavier lines so the same geometry stays legible at favicon size.
+
+## Earlier light version
+
+The original prompt below describes the earlier light overview.
 
 Edited with the built-in imagegen tool from the previous overview image to add the
 Coroutine task form and CoroToken. API semantics follow the current

@@ -31,7 +31,7 @@ export const source = (path, line, ref = meta.commit) => `${meta.repo}/blob/${re
 export const titles = {
   home: ['首页','Home'], guide: ['开发指南','Guide'], api: ['API 参考','API Reference'], examples: ['实战示例','Examples'],
   architecture: ['架构原理','Architecture'], performance: ['性能中心','Benchmarks'], lab: ['交互实验室','Playground'],
-  tools: ['开发者工具','Developer tools'], project: ['版本与生态','Project'],
+  tools: ['开发者工具','Developer tools'], project: ['项目与社区','Project'],
 }
 export const title = key => titles[key][lang()]
 export function icon(name, size = 18) {

@@ -50,7 +50,7 @@ small,.muted{font-size:13px;color:var(--muted)}
 [id],[data-target]{scroll-margin-top:calc(var(--header) + 24px)}
 .wrap{width:min(1220px,100% - var(--gutter)*2);margin:auto}
 .section{padding-block:clamp(58px,6vw,90px)}
-.actions,.row,.tabs,.utilities,.brand,.bar,nav,.btn,.text-link,.icon-button,.facts,.facts a,.version,.filebar,.foot,.foot>div{display:flex;align-items:center}
+.actions,.row,.tabs,.utilities,.brand,.bar,nav,.btn,.text-link,.icon-button,.facts,.facts a,.filebar,.foot,.foot>div{display:flex;align-items:center}
 .actions,.row{gap:12px;flex-wrap:wrap}
 .btn,.icon-button,.tabs button,.lang,.search-open,.dropdown a{transition:background .16s,color .16s,border-color .16s}
 .btn,.icon-button,.text-link{justify-content:center;gap:9px;white-space:nowrap;width:fit-content}
@@ -73,9 +73,8 @@ header{position:sticky;z-index:10;top:0;border-bottom:1px solid var(--line);back
 .bar{gap:clamp(26px,3.5vw,68px);height:calc(var(--header) - 1px);width:min(1344px,100% - 8vw)}
 .skip{position:absolute;top:-100px;background:var(--bg);padding:8px}
 .skip:focus{top:12px}
-.brand{font-size:21px;font-weight:720;letter-spacing:-.8px;gap:10px}
-.brand img{width:32px;height:32px}
-[data-theme=light] .brand img{filter:brightness(.72)}
+.brand{font-size:21px;font-weight:720;letter-spacing:-.8px;gap:8px;color:var(--ink);white-space:nowrap;flex:none}
+.brand img{display:block;flex:none}
 nav{height:100%;gap:clamp(18px,2vw,32px);font-size:14px;font-weight:500;color:var(--copy);white-space:nowrap}
 nav>a{display:grid;align-items:center;height:100%;position:relative}
 nav [aria-current],nav details:has([aria-current]) summary{color:var(--mint)}
@@ -95,8 +94,8 @@ kbd{font:12px var(--mono);padding:2px 5px;border-radius:4px;border:1px solid var
 [data-action=menu]{display:none}
 .foot{gap:22px;padding-block:34px;color:var(--muted);font-size:13px;flex-wrap:wrap}
 .foot>div{margin-left:auto;gap:22px}
-.foot .brand{font-size:17px;color:var(--copy)}
-.foot img{width:26px;height:26px}
+.foot .brand{font-size:17px;letter-spacing:-.65px}
+.foot .brand img{width:28px;height:28px}
 .foot a{display:inline-flex;align-items:center;gap:6px}
 #notice{position:fixed;z-index:100;bottom:28px;left:50%;transform:translate(-50%,12px);background:var(--panel);border-radius:10px;border:1px solid var(--border);box-shadow:var(--shadow);padding:10px 18px;pointer-events:none;opacity:0;transition:all .18s;max-width:90%;width:max-content}
 #notice.show{transform:translate(-50%,0);opacity:1}
@@ -104,11 +103,9 @@ kbd{font:12px var(--mono);padding:2px 5px;border-radius:4px;border:1px solid var
 .intro{display:grid;grid-template-columns:46% 54%;align-items:center;padding-block:clamp(68px,6.3vw,100px) clamp(72px,6.6vw,106px)}
 .hero-copy{position:relative;z-index:1;pointer-events:none}
 .hero-copy>*{pointer-events:auto;width:fit-content}
-.version{color:var(--mint);background:color-mix(in srgb,var(--tint) 66%,var(--bg));border:1px solid color-mix(in srgb,var(--mint) 24%,var(--bg));border-radius:99px;font-size:13px;font-weight:500;gap:8px;padding:4px 10px 4px 13px;line-height:1.5}
-.version:hover{border-color:var(--mint)}
-.version span,.demo-controls span:not(.demo-label):before{content:'';width:6px;height:6px;background:currentColor;border-radius:50%}
-.hero h1{font-size:clamp(60px,6.15vw,90px);font-weight:720;line-height:1.09;letter-spacing:-.054em;margin:22px 0 19px -4px;text-wrap:nowrap}
-.hero h1 span{color:var(--mint)}
+.demo-controls span:not(.demo-label):before{content:'';width:6px;height:6px;background:currentColor;border-radius:50%}
+.hero h1{font-size:clamp(60px,6.15vw,90px);font-weight:720;line-height:1.09;letter-spacing:-.054em;margin:0 0 19px -4px;text-wrap:nowrap}
+.brand-lite,.hero h1 span{color:var(--mint)}
 .hero h2{font-size:clamp(20px,1.82vw,27px);letter-spacing:-.023em;font-weight:600;line-height:1.5}
 .hero p{font-size:clamp(15px,1.2vw,17px);margin-top:17px;line-height:1.92;max-width:520px}
 .hero .actions{margin:32px 0 33px;gap:15px}
@@ -193,7 +190,7 @@ pre .lines{user-select:none;color:var(--muted);opacity:.75;text-align:right;padd
   .intro,.learn,.explore{grid-template-columns:minmax(0,1fr);gap:34px}
   .intro{padding:58px 0 46px;gap:22px}
   .hero-copy{text-align:center;display:flex;flex-direction:column;align-items:center}
-  .hero h1{font-size:min(13vw,76px);margin:18px 0 15px}.hero h2{font-size:clamp(16px,4.2vw,23px)}.hero p{margin-top:12px;font-size:15px;max-width:460px}
+  .hero h1{font-size:min(13vw,76px);margin:0 0 15px}.hero h2{font-size:clamp(16px,4.2vw,23px)}.hero p{margin-top:12px;font-size:15px;max-width:460px}
   .hero .actions{margin:24px 0;gap:12px}.hero .btn{font-size:15px;padding:11px 18px}.facts{font-size:12px}
   .art{width:106%;max-width:540px;margin:-3% -3% 0}.demo-controls{margin:0;gap:13px}
   .learn .demo-info p{margin:14px 0 8px;max-width:none}.learn h2+p{margin-bottom:18px}.learn .tabs button{padding:8px 12px}
@@ -202,7 +199,7 @@ pre .lines{user-select:none;color:var(--muted);opacity:.75;text-align:right;padd
 }
 @media(max-width:540px){
   :root{--header:60px;--gutter:5vw}
-  .brand{font-size:17px;letter-spacing:-.65px;gap:6px}.brand img{width:26px;height:26px}.utilities{gap:1px}.lang{padding:5px}.lang svg{display:none}.github{margin-left:3px}.github:before{display:none}.utilities .icon-button,.search-open{width:31px;min-width:0;height:32px}.search-open{background:none;border:none;color:var(--copy)}
+  .brand{font-size:17px;letter-spacing:-.65px;gap:6px}.brand img{width:28px;height:28px}.utilities{gap:1px}.lang{padding:5px}.lang svg{display:none}.github{margin-left:3px}.github:before{display:none}.utilities .icon-button,.search-open{width:31px;min-width:0;height:32px}.search-open{background:none;border:none;color:var(--copy)}
   .intro{padding-top:44px;gap:12px}.hero p{font-size:14px;line-height:1.8}.facts{gap:10px}.facts a{gap:5px}.facts a+a{padding-left:10px}.facts svg{width:14px}
   .demo-controls{font-size:11px;gap:10px}.demo-controls .icon-button{width:28px;height:28px}.demo-controls .demo-label{margin-left:-5px}
   .features{grid-template-columns:1fr}.features a{padding:20px 0 20px 40px;position:relative}.features a>svg{position:absolute;top:21px;left:0}.features h3{margin-top:0;font-size:17px}.features p,.learn h2+p{font-size:14px}.resources a{font-size:14px;white-space:normal}.resources{gap:0 16px}.learn .tabs button{font-size:13px;padding:7px 9px}.learn .tabs svg{display:none}

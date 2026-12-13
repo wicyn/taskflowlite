@@ -22,11 +22,8 @@ function git(...args) {
   } catch { return '' }
 }
 
-const header = read('taskflowlite/taskflowlite.hpp')
-const version = ['MAJOR', 'MINOR', 'PATCH'].map(part => header.match(new RegExp(`#define TASKFLOWLITE_VERSION_${part} (\\d+)`))[1]).join('.')
 const commit = git('rev-parse', 'HEAD') || 'main'
 const tags = git('tag', '--merged', 'HEAD', '--sort=-version:refname').split('\n').filter(tag => /^v\d+\.\d+\.\d+$/.test(tag))
-const release = tags.find(tag => git('rev-list', '-1', tag) === commit && tag === `v${version}`)
 const repo = 'https://github.com/wicyn/taskflowlite'
 const readmes = ['README.md', 'README.en.md']
 const examples = readdirSync('examples').filter(name => name.endsWith('.cpp')).sort().map((name, index) => {
@@ -64,7 +61,10 @@ const archives = {}
 for (const tag of tags.slice(0, 3)) {
   const files = readmes.map(path => git('show', `${tag}:${path}`))
   if (files.every(text => text.includes('## '))) {
-    archives[tag] = files.map(text => markdown(text.slice(text.indexOf('## ')).split(/^## (性能对比|Performance Comparison)$/m)[0].replaceAll(/<\/?details>|<\/?summary>/g, ''), tag))
+    archives[tag] = {
+      date: git('log', '-1', '--format=%cs', tag),
+      pages: files.map(text => markdown(text.slice(text.indexOf('## ')).split(/^## (性能对比|Performance Comparison)$/m)[0].replaceAll(/<\/?details>|<\/?summary>/g, ''), tag)),
+    }
   }
 }
 save('archives', archives)
@@ -87,5 +87,5 @@ for (const result of measured) {
 save('measured', measured)
 const api = extractApi()
 save('api', api)
-save('meta', { version, commit, release, repo, archives: Object.keys(archives), examples: examples.length, api: api.length })
-console.log(`v${version} · ${api.length} API entries · ${examples.length} examples · ${results.length} historical measurements · ${Object.keys(archives).length} archived guides`)
+save('meta', { commit, repo, archives: Object.keys(archives), examples: examples.length, api: api.length })
+console.log(`${api.length} API entries · ${examples.length} examples · ${results.length} historical measurements · ${Object.keys(archives).length} archived guides`)

@@ -1,5 +1,5 @@
 import './style.css'
-import logo from './logo.svg'
+import logo from './logo.svg?no-inline'
 import { meta, lang, tr, title, titles, icon, tool, notify, source } from './ui.js'
 import { home } from './home.js'
 
@@ -7,7 +7,7 @@ const main = document.querySelector('#main')
 const header = document.querySelector('#header')
 const footer = document.querySelector('#footer')
 const search = document.querySelector('#search')
-const brand = () => `<a class="brand" href="#/" aria-label="TaskflowLite ${title('home')}"><img src="${logo}" width="34" height="34" alt="">TaskflowLite</a>`
+const brand = () => `<a class="brand" href="#/" aria-label="TaskflowLite ${title('home')}"><img src="${logo}" width="34" height="34" alt=""><span>Taskflow<span class="brand-lite">Lite</span></span></a>`
 const routes = {
   home: async () => home,
   guide: async () => (await import('./docs.js')).guide,

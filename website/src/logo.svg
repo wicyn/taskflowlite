@@ -1,4 +1,31 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" fill="none" stroke="#58e5c5" stroke-width="3.2">
-  <path d="M8 18 27 7M8 18l19 11"/>
-  <g fill="#0b191c"><circle cx="7" cy="18" r="4.7"/><circle cx="28" cy="6.5" r="4.7"/><circle cx="28" cy="29.5" r="4.7"/></g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <title>TaskflowLite</title>
+  <defs>
+    <linearGradient id="frame" x1=".32" y1=".05" x2=".78" y2=".93">
+      <stop stop-color="#10cfb9"/>
+      <stop offset=".5" stop-color="#00a5e6"/>
+      <stop offset="1" stop-color="#5154ec"/>
+    </linearGradient>
+    <radialGradient id="mint" cx=".25" cy=".1" r=".95">
+      <stop stop-color="#67f4cf"/>
+      <stop offset="1" stop-color="#00b1b9"/>
+    </radialGradient>
+    <radialGradient id="azure" cx=".25" cy=".1" r=".95">
+      <stop stop-color="#32d7ff"/>
+      <stop offset="1" stop-color="#0573f3"/>
+    </radialGradient>
+    <radialGradient id="indigo" cx=".25" cy=".1" r=".95">
+      <stop stop-color="#a4a9ff"/>
+      <stop offset="1" stop-color="#5346e6"/>
+    </radialGradient>
+  </defs>
+  <path fill="none" stroke="url(#frame)" stroke-width="2" stroke-linejoin="round"
+        d="M16 4 6.5 9.5Q4.5 10.65 4.5 13V24L14.5 29.8Q16 30.66 17.5 29.8L27.5 24V13Q27.5 10.65 25.5 9.5Z
+           M16 4V17.33L4.5 24M16 17.33 27.5 24"/>
+  <path fill="#04abe9" d="M16 10 22.35 13.67V21L16 24.66 9.65 21V13.67Z"/>
+  <path fill="#3455e9" d="M16 17.33 22.35 13.67V21L16 24.66Z"/>
+  <path fill="#62e8db" d="M16 10 22.35 13.67 16 17.33 9.65 13.67Z"/>
+  <circle fill="url(#mint)" cx="16" cy="4" r="3.25"/>
+  <circle fill="url(#azure)" cx="4.5" cy="24" r="3.25"/>
+  <circle fill="url(#indigo)" cx="27.5" cy="24" r="3.25"/>
 </svg>

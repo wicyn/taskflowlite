@@ -36,8 +36,13 @@ test('all pages, sources and navigation',async ({page})=>{
   for (const [key,ids] of Object.entries(routes)) {
     for (const id of ['',...ids]) {
       await visit(page,[key,id].filter(Boolean).join('/'))
-      if (id) await expect(page.locator('.view')).toContainText(key==='api'?id:key==='examples'?id:key==='project'?id:'')
+      if (id && ['api','examples'].includes(key)) await expect(page.locator('.view')).toContainText(id)
+      if (key==='project' && id) {
+        await expect(page.locator('main h1')).toContainText('历史文档')
+        await expect(page.locator(`main .related a[href="${meta.repo}/blob/${id}/README.md"]`)).toBeVisible()
+      }
       for (const href of await page.locator('a[href]').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('href')))) links.add(href)
+      if (key==='home' && !id) await capture(page,'home')
       if (key==='guide' && id==='start') await capture(page,'guide')
       if (key==='lab' && id==='graph') await capture(page,'studio')
       if (key==='performance') await capture(page,'performance')
@@ -54,6 +59,32 @@ test('all pages, sources and navigation',async ({page})=>{
     const [route,id] = href.slice(2).split('/')
     expect(Object.keys(routes)).toContain(route || 'home')
     if (id && !(route==='api' && id==='index')) expect(routes[route],href).toContain(id)
+  }
+})
+test('public pages omit release badges and version numbers in both languages',async ({page})=>{
+  for (const language of ['zh-CN','en']) {
+    if (language==='en') await page.locator('[data-action=lang]').click()
+    for (const route of ['', 'project', ...meta.archives.map(tag=>'project/'+tag), 'performance']) {
+      await visit(page,route)
+      await expect(page.locator('body')).not.toContainText(/\bv\d+\.\d+\.\d+\b|开发版|正式版|已标记版本|Tagged build|Development\b/)
+      await expect(page.locator('.version, [data-chapter="version"]')).toHaveCount(0)
+      if (route==='project' && meta.archives.length) {
+        await expect(page.locator(`main a[href="#/project/${meta.archives[0]}"]`)).toBeVisible()
+      }
+    }
+  }
+})
+test('navigation and footer use the same SVG as the browser tab',async ({page})=>{
+  const favicon = await page.locator('link[rel=icon][type="image/svg+xml"]').evaluate(link=>link.href)
+  for (const area of ['header','footer']) {
+    const brand = page.locator(area+' .brand')
+    await expect(brand).toHaveText('TaskflowLite')
+    const logo = brand.locator('img')
+    await expect(logo).toBeVisible()
+    expect(await logo.evaluate(async image=>{
+      await image.decode()
+      return image.currentSrc
+    })).toBe(favicon)
   }
 })
 test('home, preferences, search, deep links and copying',async ({page,context})=>{

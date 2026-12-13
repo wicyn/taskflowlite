@@ -15,7 +15,7 @@ const workloads = [
 ]
 export function performance(page) {
   const sets = [
-    { title:tr('本机实测 · v0.6.0','Local run · v0.6.0'), version:'1d00c97',rows:measured,environment:'Intel Core i7-9750H · 12 logical CPUs · Windows x64 10.0.26300 · MSVC 19.44.35223 · Release · /O2',
+    { title:tr('本机实测','Local measurements'), version:'1d00c97',rows:measured,environment:'Intel Core i7-9750H · 12 logical CPUs · Windows x64 10.0.26300 · MSVC 19.44.35223 · Release · /O2',
       note:tr('同一二进制完整运行三次，显示总耗时中位数及最小–最大值，全部开启计数校验。结果仅代表本机当次负载。','Three full runs of one binary, with counters verified. Values are medians with min–max ranges. Results reflect this machine and load only.') },
     { title:tr('历史对照 · README','Historical · README'), version:tr('未记录提交','No revision recorded'), baseline:'Taskflow',rows:history,environment:'Intel Core i7-9750H · 6C / 12T · Windows 11 · MSVC 2022 · /O2',
       note:tr('仓库历史记录，缺少精确版本与分布。仅在原表同一行内比较，不能作为当前版本的加速承诺。','Historical reference only. Exact revisions and distributions are unknown. Compare within the original rows, not across datasets.') },
@@ -32,14 +32,15 @@ export function performance(page) {
     <details class="pane"><summary>${tr('复现测量与导入格式','Reproduction and import format')}${icon('ChevronDown')}</summary><p>${tr('仓库根目录，先构建计时程序，再连续执行三次。计时包括提交和等待，不含静态构图；不要用 --smoke 结果比较性能。','From the repository root, build the benchmark and run it three times. Submission and waiting are timed, static construction is not. Do not compare smoke runs.')}</p>
       ${code('cmake -S website/tests/cpp -B build/website-cpp -G "Visual Studio 17 2022" -A x64\ncmake --build build/website-cpp --config Release --target bench_site\n1..3 | ForEach-Object { .\\build\\website-cpp\\Release\\bench_site.exe }','PowerShell','plaintext')}
       <p>${tr('支持完整、校验通过的 bench_taskflowlite / bench_taskflow 标准输出，或下列 JSON。lite、base 均为总毫秒数，bytes 为可选的实测字节数。对比版本或库时，请保持硬件、编译选项、工作量和校验方式一致。','Import verified bench_taskflowlite / bench_taskflow output or JSON. lite and optional base are total milliseconds; bytes is optional measured memory. Compare versions or libraries only with matching hardware, flags, workload and verification.')}</p>
-      ${code(JSON.stringify({version:'1d00c97',environment:sets[0].environment,rows:[{...measured[0],name:measured[0].name[lang()],samples:undefined}]},null,2),'JSON','plaintext')}
+      ${code(JSON.stringify({environment:sets[0].environment,rows:[{...measured[0],name:measured[0].name[lang()],samples:undefined}]},null,2),'JSON','plaintext')}
       <a class="text-link" href="${source('benchmarks/README.md')}">${tr('完整基准说明','Benchmark notes')}${icon('ExternalLink',15)}</a></details></div>`
   const get = selector=>page.querySelector(selector)
   let selected, visible
   function choose(index) {
     selected = sets[index]
     get('#dataset').innerHTML = sets.map((set,position)=>`<option value="${position}" ${index===position?'selected':''}>${esc(set.title)}</option>`).join('')
-    get('.context').innerHTML = `<div class="row"><h3>${esc(selected.version || selected.title)}</h3>${index===0 ? `<a class="text-link" href="${meta.repo}/commit/1d00c97">GitHub ↗</a><button class="text-link" id="raw-log">${tr('原始输出','Raw log')}${icon('Download',14)}</button>` : index===1 ? `<a class="text-link" href="${source(tr('README.md','README.en.md'))}">README ↗</a>` : ''}</div><p>${esc(selected.environment || tr('未提供环境','Environment not provided'))}</p><p class="muted">${esc(selected.note||tr('用户导入，测量条件未经网站验证。','User import. Conditions not verified.'))}</p>`
+    const links = index===0 ? `<a class="text-link" href="${meta.repo}/commit/${selected.version}">${tr('实测提交','Benchmark commit')} ↗</a><button class="text-link" id="raw-log">${tr('原始输出','Raw log')}${icon('Download',14)}</button>` : index===1 ? `<a class="text-link" href="${source(tr('README.md','README.en.md'))}">README ↗</a>` : ''
+    get('.context').innerHTML = `${links ? `<div class="row">${links}</div>` : ''}<p>${esc(selected.environment || tr('未提供环境','Environment not provided'))}</p><p class="muted">${esc(selected.note||tr('用户导入，测量条件未经网站验证。','User import. Conditions not verified.'))}</p>`
     if (index===0) get('#raw-log').onclick = ()=>download('1d00c97-msvc.txt',rawLog)
     get('#threads').innerHTML = `<option value="">${tr('全部线程','All threads')}</option>` + [...new Set(selected.rows.map(row=>row.threads))].sort((first,second)=>first-second).map(count=>`<option value="${count}">${count} ${tr('线程','threads')}</option>`).join('')
     get('#metric').value = 'ms'

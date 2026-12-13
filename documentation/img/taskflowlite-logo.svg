@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="tfl-title">
+  <title id="tfl-title">TaskflowLite</title>
+  <defs>
+    <linearGradient id="tfl-left-link" gradientUnits="userSpaceOnUse" x1="128" y1="45" x2="47" y2="186">
+      <stop stop-color="#10cdb7"/>
+      <stop offset=".55" stop-color="#00b7df"/>
+      <stop offset="1" stop-color="#007ee7"/>
+    </linearGradient>
+    <linearGradient id="tfl-right-link" gradientUnits="userSpaceOnUse" x1="128" y1="45" x2="209" y2="139">
+      <stop stop-color="#00b8b7"/>
+      <stop offset=".45" stop-color="#0094cf"/>
+      <stop offset="1" stop-color="#484cdc"/>
+    </linearGradient>
+    <linearGradient id="tfl-bottom-link">
+      <stop stop-color="#007fdf"/>
+      <stop offset=".5" stop-color="#0049da"/>
+      <stop offset="1" stop-color="#5346db"/>
+    </linearGradient>
+    <linearGradient id="tfl-top-face" x2=".86" y2="1">
+      <stop stop-color="#8bf0df"/>
+      <stop offset="1" stop-color="#46dfd7"/>
+    </linearGradient>
+    <linearGradient id="tfl-left-face" x2=".52" y2="1">
+      <stop stop-color="#00bfe5"/>
+      <stop offset="1" stop-color="#0083ec"/>
+    </linearGradient>
+    <linearGradient id="tfl-right-face" x1="1" x2=".15" y2="1">
+      <stop stop-color="#4055ed"/>
+      <stop offset="1" stop-color="#154ad4"/>
+    </linearGradient>
+    <radialGradient id="tfl-mint" cx=".23" cy=".04" r="1.03">
+      <stop stop-color="#63f1c7"/>
+      <stop offset=".58" stop-color="#1cd6c5"/>
+      <stop offset="1" stop-color="#00a3bf"/>
+    </radialGradient>
+    <radialGradient id="tfl-blue" cx=".22" cy=".03" r="1.03">
+      <stop stop-color="#28d4fa"/>
+      <stop offset=".56" stop-color="#079ef8"/>
+      <stop offset="1" stop-color="#0062e9"/>
+    </radialGradient>
+    <radialGradient id="tfl-indigo" cx=".23" cy=".06" r="1.02">
+      <stop stop-color="#9396fc"/>
+      <stop offset=".55" stop-color="#686af1"/>
+      <stop offset="1" stop-color="#453ada"/>
+    </radialGradient>
+  </defs>
+  <g fill="none" stroke-width="13" stroke-linejoin="round">
+    <path stroke="url(#tfl-left-link)" d="M128 45 55 87.4Q47 92 47 101.3V186L128 139"/>
+    <path stroke="url(#tfl-right-link)" d="M128 45 201 87.4Q209 92 209 101.3V186L128 139"/>
+    <path stroke="url(#tfl-bottom-link)" d="M47 186 119 227.8Q128 233 137 227.8L209 186"/>
+    <path stroke="#009fbf" stroke-width="12" d="M128 45V139"/>
+  </g>
+  <path fill="url(#tfl-left-face)" d="M128 84 175.6 111.5V166.5L128 194 80.4 166.5V111.5Z"/>
+  <path fill="url(#tfl-right-face)" d="M128 139 175.6 111.5V166.5L128 194Z"/>
+  <path fill="url(#tfl-top-face)" d="M128 84 175.6 111.5 128 139 80.4 111.5Z"/>
+  <circle fill="url(#tfl-mint)" cx="128" cy="45" r="23.5"/>
+  <circle fill="url(#tfl-blue)" cx="47" cy="186" r="23.5"/>
+  <circle fill="url(#tfl-indigo)" cx="209" cy="186" r="23.5"/>
+</svg>

@@ -155,17 +155,32 @@ export async function cookbook(page, id, part) {
 }
 
 export async function project(page, id) {
+  const archiveTitle = tr('历史文档','Guide archive')
   if (id) {
     const { default: archives } = await import('./generated/archives.json')
     if (!Object.hasOwn(archives,id)) throw new Error('404')
-    page.innerHTML = `<article class="wrap archive section">${link('project',title('project'))}<h1>TaskflowLite ${id}</h1>${archives[id][lang()]}</article>`
+    const { date, pages } = archives[id]
+    const position = meta.archives.indexOf(id)
+    const newer = meta.archives[position-1], older = meta.archives[position+1]
+    page.innerHTML = `<article class="wrap archive section">${link('project',title('project'))}
+      <h1>${archiveTitle} · ${date}</h1>
+      <div class="related">
+        ${link('guide',tr('当前文档','Current guide'))}
+        ${newer ? link('project/'+newer,tr('较新文档','Newer guide')) : ''}
+        ${older ? link('project/'+older,tr('较早文档','Older guide')) : ''}
+        <a href="${source(readme(),null,id)}">${tr('查看原文','View source')} ↗</a>
+      </div>${pages[lang()]}</article>`
     enhance(page.querySelector('article'))
     return
   }
   const sections = await guideSections()
   page.innerHTML = `<article class="wrap archive section"><h1>${title('project')}</h1>
-    ${subsection('version',`v${meta.version} · ${meta.release ? tr('已标记版本','Tagged build') : tr('开发版','Development')}`,`<div class="related"><a href="${meta.repo}/commits/${meta.commit}">${tr('提交历史','Commit log')} · ${meta.commit.slice(0,7)}</a><a href="${meta.repo}/releases">GitHub Releases ↗</a><a href="${meta.repo}/actions">CI ↗</a></div>`)}
-    ${subsection('archives',tr('版本化文档','Versioned guides'), `<div class="related">${link('guide',tr('当前文档','Current guide'))}${meta.archives.map(tag => link(`project/${tag}`,tag)).join('')}<a href="${meta.repo}/tags">${tr('所有标签','All tags')} ↗</a></div>`)}
+    <div class="related">
+      ${meta.archives.length ? link('project/'+meta.archives[0],archiveTitle) : ''}
+      <a href="${meta.repo}/commits/${meta.commit}">${tr('提交历史','Commit log')} ↗</a>
+      <a href="${meta.repo}/releases">GitHub Releases ↗</a>
+      <a href="${meta.repo}/actions">CI ↗</a>
+    </div>
     ${subsection('platform',tr('兼容性','Compatibility'),sections.requirements.html)}
     ${subsection('roadmap',tr('开发路线','Roadmap'),`<p>${tr('当前指南描述已实现的功能；内部类不承诺接口稳定。实验室仅用于教学，不是运行时。后续提案以仓库问题和合并记录为准，未合并的提案不代表发布承诺。','The current guide describes implemented behavior. Internals may change. The playground is educational, not the runtime. Track proposals in issues and merged changes; open proposals are not release commitments.')}</p><a href="${meta.repo}/issues">GitHub Issues ↗</a>`)}
     ${subsection('faq',tr('常见问题','FAQ'),`<h3>${tr('可以并发提交同一张图吗？','Can I submit the same graph concurrently?')}</h3><p>${tr('不可以。上一轮完成后再复用，或使用独立物理图。','No. Wait for completion or use physically independent graphs.')}</p><h3>${tr('为什么单线程等待会卡住？','Why does waiting stall a single worker?')}</h3><p>${tr('阻塞的 Worker 无法调度子任务。使用 cowait、corun 或协程 join。','Blocking prevents the worker from running its children. Use cowait, corun or coroutine join.')}</p>`)}

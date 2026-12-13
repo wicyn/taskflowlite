@@ -20,7 +20,6 @@ const features = [
 ]
 export function home(page) {
   page.innerHTML = `<section class="hero"><div class="wrap intro"><div class="hero-copy">
-      <a class="version" href="#/project"><span></span>v${meta.version} ${meta.release ? tr('正式版','Release') : tr('开发版','Development')}${icon('ChevronRight',14)}</a>
       <h1>Taskflow<span>Lite</span></h1>
       <h2>${tr('轻量、现代、统一的 C++20 任务并行库','Modern, lightweight C++20 task parallelism')}</h2>
       <p>${tr('统一调度任务图、异步任务、协程与动态子图。<br>你只需描述任务依赖，剩下的交给 TaskflowLite。','Bring graphs, async tasks, coroutines and dynamic work together in one executor. Describe the dependencies. TaskflowLite handles the scheduling.')}</p>
