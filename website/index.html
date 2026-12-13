@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="description" content="TaskflowLite 是轻量、仅头文件的 C++20 任务并行库。查阅开发指南、API、示例，在浏览器中探索任务图与调度。">
+    <link rel="icon" href="./src/logo.svg" type="image/svg+xml">
+    <title>TaskflowLite · C++20 任务并行库</title>
+    <script>
+      try {
+        if (localStorage.getItem('tfl-theme') === 'light') document.documentElement.dataset.theme = 'light'
+        if (localStorage.getItem('tfl-lang') === 'en') document.documentElement.lang = 'en'
+      } catch {}
+    </script>
+    <script type="module" src="./src/app.js"></script>
+  </head>
+  <body>
+    <header id="header"></header>
+    <main id="main" tabindex="-1"></main>
+    <footer id="footer"></footer>
+    <dialog id="search"></dialog>
+    <div id="notice" role="status"></div>
+    <noscript>请启用 JavaScript，或阅读 <a href="https://github.com/wicyn/taskflowlite">README / Developer guide</a>。</noscript>
+  </body>
+</html>

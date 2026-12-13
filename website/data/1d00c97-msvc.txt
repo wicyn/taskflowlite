@@ -1,0 +1,225 @@
+[test_01 [32 parallel | 8 threads | 500k runs]] elapsed: 1119.07 ms
+  verify: expected=16000000, actual=16000000  [PASS]
+
+[test_02 [32 serial  | 1 thread  | 1M runs  ]] elapsed: 720.187 ms
+  verify: expected=32000000, actual=32000000  [PASS]
+
+[test_03 [diamond DAG | 2 threads | 1M runs  ]] elapsed: 208.66 ms
+  verify: expected=6000000, actual=6000000  [PASS]
+
+[test_04a [4x2  full   | 2 threads |  1M runs ]] elapsed: 444.593 ms
+  verify: expected=8000000, actual=8000000  [PASS]
+
+[test_04b [6x4  full   | 4 threads | 500k runs]] elapsed: 1321.94 ms
+  verify: expected=12000000, actual=12000000  [PASS]
+
+[test_04c [8x8  full   | 8 threads | 100k runs]] elapsed: 931.889 ms
+  verify: expected=6400000, actual=6400000  [PASS]
+
+[test_04d [8x16 full   | 8 threads |  50k runs]] elapsed: 1073.01 ms
+  verify: expected=6400000, actual=6400000  [PASS]
+
+[test_04e [8x32 full   | 8 threads |  20k runs]] elapsed: 1097.61 ms
+  verify: expected=5120000, actual=5120000  [PASS]
+
+[test_04f [6x100 full  | 8 threads |   2k runs]] elapsed: 513.322 ms
+  verify: expected=1200000, actual=1200000  [PASS]
+
+[test_05 [binary tree | 8 threads | 500k runs]] elapsed: 1678.88 ms
+  verify: expected=31500000, actual=31500000  [PASS]
+
+[test_06 [1->256->1   | 8 threads | 100k runs]] elapsed: 2806.51 ms
+  verify: expected=25800000, actual=25800000  [PASS]
+
+[test_07 [16 pipes   | 8 threads | 200k runs]] elapsed: 1027.97 ms
+  verify: expected=25600000, actual=25600000  [PASS]
+
+[test_08 [16x16 grid | 8 threads | 100k runs]] elapsed: 1257.95 ms
+  verify: expected=25600000, actual=25600000  [PASS]
+
+[test_09 [sparse DAG | 8 threads | 500k runs]] elapsed: 2234.87 ms
+  verify: expected=32000000, actual=32000000  [PASS]
+
+[test_10 [jump retry  | 1 thread  |  1M iter ]] elapsed: 34.4017 ms
+  verify: expected=1000000, actual=1000000  [PASS]
+
+[test_11 [multi-jump  | 4 threads | 200k iter]] elapsed: 46.0467 ms
+  verify: expected=600000, actual=600000  [PASS]
+
+[test_12 [subflow x1  | 4 threads | 200k runs]] elapsed: 106.886 ms
+  verify: expected=2000000, actual=2000000  [PASS]
+
+[test_13 [subflow loop| 2 threads | 500k iter]] elapsed: 74.9847 ms
+  verify: expected=2000000, actual=2000000  [PASS]
+
+[test_14 [empty task  | 1 thread  | 10M runs ]] elapsed: 211.266 ms
+  verify: expected=10000000, actual=10000000  [PASS]
+
+[test_15 [parallel for| 8 threads | 1024 tasks x 10k runs]] elapsed: 727.788 ms
+  verify: expected=10240000, actual=10240000  [PASS]
+
+[test_16 [reduce tree | 8 threads | 127 nodes x 50k runs]] elapsed: 400.331 ms
+  verify: expected=6350000, actual=6350000  [PASS]
+
+[test_17 [scan chain  | 1 thread  | 128 x 100k runs]] elapsed: 295.036 ms
+  verify: expected=12800000, actual=12800000  [PASS]
+
+[test_18 [wavefront   | 8 threads | 210 nodes x 10k runs]] elapsed: 114.425 ms
+  verify: expected=2100000, actual=2100000  [PASS]
+
+[test_19 [hetero      | 8 threads | 18 nodes x 100k runs]] elapsed: 724.843 ms
+  verify: expected=1800000, actual=1800000  [PASS]
+
+[test_20 [mem stress  | 8 threads | 2000 nodes x 500 runs]] elapsed: 785.946 ms
+  verify: expected=1000000, actual=1000000  [PASS]
+
+[test_01 [32 parallel | 8 threads | 500k runs]] elapsed: 808.492 ms
+  verify: expected=16000000, actual=16000000  [PASS]
+
+[test_02 [32 serial  | 1 thread  | 1M runs  ]] elapsed: 732.15 ms
+  verify: expected=32000000, actual=32000000  [PASS]
+
+[test_03 [diamond DAG | 2 threads | 1M runs  ]] elapsed: 176.761 ms
+  verify: expected=6000000, actual=6000000  [PASS]
+
+[test_04a [4x2  full   | 2 threads |  1M runs ]] elapsed: 343.293 ms
+  verify: expected=8000000, actual=8000000  [PASS]
+
+[test_04b [6x4  full   | 4 threads | 500k runs]] elapsed: 887.615 ms
+  verify: expected=12000000, actual=12000000  [PASS]
+
+[test_04c [8x8  full   | 8 threads | 100k runs]] elapsed: 974.134 ms
+  verify: expected=6400000, actual=6400000  [PASS]
+
+[test_04d [8x16 full   | 8 threads |  50k runs]] elapsed: 1400.67 ms
+  verify: expected=6400000, actual=6400000  [PASS]
+
+[test_04e [8x32 full   | 8 threads |  20k runs]] elapsed: 1449.57 ms
+  verify: expected=5120000, actual=5120000  [PASS]
+
+[test_04f [6x100 full  | 8 threads |   2k runs]] elapsed: 584.42 ms
+  verify: expected=1200000, actual=1200000  [PASS]
+
+[test_05 [binary tree | 8 threads | 500k runs]] elapsed: 1641.33 ms
+  verify: expected=31500000, actual=31500000  [PASS]
+
+[test_06 [1->256->1   | 8 threads | 100k runs]] elapsed: 2535.86 ms
+  verify: expected=25800000, actual=25800000  [PASS]
+
+[test_07 [16 pipes   | 8 threads | 200k runs]] elapsed: 1117.71 ms
+  verify: expected=25600000, actual=25600000  [PASS]
+
+[test_08 [16x16 grid | 8 threads | 100k runs]] elapsed: 1628.73 ms
+  verify: expected=25600000, actual=25600000  [PASS]
+
+[test_09 [sparse DAG | 8 threads | 500k runs]] elapsed: 2535.01 ms
+  verify: expected=32000000, actual=32000000  [PASS]
+
+[test_10 [jump retry  | 1 thread  |  1M iter ]] elapsed: 35.793 ms
+  verify: expected=1000000, actual=1000000  [PASS]
+
+[test_11 [multi-jump  | 4 threads | 200k iter]] elapsed: 32.249 ms
+  verify: expected=600000, actual=600000  [PASS]
+
+[test_12 [subflow x1  | 4 threads | 200k runs]] elapsed: 73.4269 ms
+  verify: expected=2000000, actual=2000000  [PASS]
+
+[test_13 [subflow loop| 2 threads | 500k iter]] elapsed: 70.8521 ms
+  verify: expected=2000000, actual=2000000  [PASS]
+
+[test_14 [empty task  | 1 thread  | 10M runs ]] elapsed: 229.019 ms
+  verify: expected=10000000, actual=10000000  [PASS]
+
+[test_15 [parallel for| 8 threads | 1024 tasks x 10k runs]] elapsed: 527.24 ms
+  verify: expected=10240000, actual=10240000  [PASS]
+
+[test_16 [reduce tree | 8 threads | 127 nodes x 50k runs]] elapsed: 589.351 ms
+  verify: expected=6350000, actual=6350000  [PASS]
+
+[test_17 [scan chain  | 1 thread  | 128 x 100k runs]] elapsed: 307.77 ms
+  verify: expected=12800000, actual=12800000  [PASS]
+
+[test_18 [wavefront   | 8 threads | 210 nodes x 10k runs]] elapsed: 144.135 ms
+  verify: expected=2100000, actual=2100000  [PASS]
+
+[test_19 [hetero      | 8 threads | 18 nodes x 100k runs]] elapsed: 1236.15 ms
+  verify: expected=1800000, actual=1800000  [PASS]
+
+[test_20 [mem stress  | 8 threads | 2000 nodes x 500 runs]] elapsed: 807.887 ms
+  verify: expected=1000000, actual=1000000  [PASS]
+
+[test_01 [32 parallel | 8 threads | 500k runs]] elapsed: 739.038 ms
+  verify: expected=16000000, actual=16000000  [PASS]
+
+[test_02 [32 serial  | 1 thread  | 1M runs  ]] elapsed: 767.63 ms
+  verify: expected=32000000, actual=32000000  [PASS]
+
+[test_03 [diamond DAG | 2 threads | 1M runs  ]] elapsed: 195.216 ms
+  verify: expected=6000000, actual=6000000  [PASS]
+
+[test_04a [4x2  full   | 2 threads |  1M runs ]] elapsed: 370.631 ms
+  verify: expected=8000000, actual=8000000  [PASS]
+
+[test_04b [6x4  full   | 4 threads | 500k runs]] elapsed: 891.019 ms
+  verify: expected=12000000, actual=12000000  [PASS]
+
+[test_04c [8x8  full   | 8 threads | 100k runs]] elapsed: 842.426 ms
+  verify: expected=6400000, actual=6400000  [PASS]
+
+[test_04d [8x16 full   | 8 threads |  50k runs]] elapsed: 1441.08 ms
+  verify: expected=6400000, actual=6400000  [PASS]
+
+[test_04e [8x32 full   | 8 threads |  20k runs]] elapsed: 1623.48 ms
+  verify: expected=5120000, actual=5120000  [PASS]
+
+[test_04f [6x100 full  | 8 threads |   2k runs]] elapsed: 613.308 ms
+  verify: expected=1200000, actual=1200000  [PASS]
+
+[test_05 [binary tree | 8 threads | 500k runs]] elapsed: 1638.75 ms
+  verify: expected=31500000, actual=31500000  [PASS]
+
+[test_06 [1->256->1   | 8 threads | 100k runs]] elapsed: 2680.84 ms
+  verify: expected=25800000, actual=25800000  [PASS]
+
+[test_07 [16 pipes   | 8 threads | 200k runs]] elapsed: 1144.71 ms
+  verify: expected=25600000, actual=25600000  [PASS]
+
+[test_08 [16x16 grid | 8 threads | 100k runs]] elapsed: 1627.82 ms
+  verify: expected=25600000, actual=25600000  [PASS]
+
+[test_09 [sparse DAG | 8 threads | 500k runs]] elapsed: 2605.8 ms
+  verify: expected=32000000, actual=32000000  [PASS]
+
+[test_10 [jump retry  | 1 thread  |  1M iter ]] elapsed: 34.7896 ms
+  verify: expected=1000000, actual=1000000  [PASS]
+
+[test_11 [multi-jump  | 4 threads | 200k iter]] elapsed: 38.1907 ms
+  verify: expected=600000, actual=600000  [PASS]
+
+[test_12 [subflow x1  | 4 threads | 200k runs]] elapsed: 74.9873 ms
+  verify: expected=2000000, actual=2000000  [PASS]
+
+[test_13 [subflow loop| 2 threads | 500k iter]] elapsed: 63.1623 ms
+  verify: expected=2000000, actual=2000000  [PASS]
+
+[test_14 [empty task  | 1 thread  | 10M runs ]] elapsed: 219.35 ms
+  verify: expected=10000000, actual=10000000  [PASS]
+
+[test_15 [parallel for| 8 threads | 1024 tasks x 10k runs]] elapsed: 577.77 ms
+  verify: expected=10240000, actual=10240000  [PASS]
+
+[test_16 [reduce tree | 8 threads | 127 nodes x 50k runs]] elapsed: 591.503 ms
+  verify: expected=6350000, actual=6350000  [PASS]
+
+[test_17 [scan chain  | 1 thread  | 128 x 100k runs]] elapsed: 295.634 ms
+  verify: expected=12800000, actual=12800000  [PASS]
+
+[test_18 [wavefront   | 8 threads | 210 nodes x 10k runs]] elapsed: 138.975 ms
+  verify: expected=2100000, actual=2100000  [PASS]
+
+[test_19 [hetero      | 8 threads | 18 nodes x 100k runs]] elapsed: 1266.76 ms
+  verify: expected=1800000, actual=1800000  [PASS]
+
+[test_20 [mem stress  | 8 threads | 2000 nodes x 500 runs]] elapsed: 869.508 ms
+  verify: expected=1000000, actual=1000000  [PASS]
+

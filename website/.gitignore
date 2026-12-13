@@ -1,0 +1,7 @@
+node_modules/
+dist/
+src/generated/
+public/d2.svg
+public/third-party-licenses.txt
+test-results/
+playwright-report/

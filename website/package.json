@@ -1,0 +1,23 @@
+{
+  "name": "taskflowlite-website",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "generate": "node scripts/generate.mjs",
+    "dev": "npm run generate && vite",
+    "build": "npm run generate && vite build --base=./",
+    "preview": "vite preview",
+    "test": "node --test tests/*.test.mjs",
+    "test:browser": "playwright test",
+    "test:cpp": "node scripts/check-cpp.mjs"
+  },
+  "devDependencies": {
+    "@fontsource-variable/inter": "5.3.2",
+    "@playwright/test": "1.66.0",
+    "highlight.js": "^11.11.1",
+    "lucide": "1.91.0",
+    "marked": "18.4.1",
+    "vite": "7.3.8"
+  }
+}
