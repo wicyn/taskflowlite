@@ -34,6 +34,9 @@ namespace tfl {
 /// 复制视图不会复制节点或延长其生命周期。
 ///
 /// @warning 底层节点必须在全部视图使用期间存活，且相关查询不得与图结构修改并发。
+/// @warning 视图不提供同步。遍历邻接关系、查询异常和导出 D2 前，须等待相关图执行结束。
+///          执行期间的路由谓词可读取名称和类型等固定元数据。
+///          导出期间还须保持借用的模块图、信号量存活且不变。
 class TaskView {
     friend class Executor;
     friend class Branch;
@@ -118,6 +121,7 @@ public:
     void for_each_predecessor(F&& visitor) const noexcept(std::is_nothrow_invocable_v<F&, TaskView>);
 
     /// @brief 遍历当前任务的所有后继只读节点，对每个调用 visitor(TaskView{*successor})。
+    /// @note 执行器可能重排普通节点的后继，遍历顺序不保证跨轮次稳定。
     /// @tparam F 可调用对象，接收 TaskView 只读视图。
     /// @param visitor 访问器，只允许查询后继节点。
     template <typename F>
@@ -272,6 +276,8 @@ inline void TaskView::for_each_release(F&& visitor) const noexcept(
 /// 节点的执行体及任务类型在创建时确定，Task 不提供执行体重绑定接口。
 ///
 /// @warning `valid()` 只能检查非空，不能识别悬空句柄；图修改和句柄操作不得与节点执行并发。
+/// @warning 遍历邻接关系、查询异常和导出 D2 前，须等待相关图执行结束。
+///          导出期间还须保持借用的模块图、信号量存活且不变。
 class Task {
     friend class FlowBuilder;
     friend class Runtime;
@@ -408,19 +414,19 @@ public:
     Task& succeed(Ts&&... ts);
 
     /// @brief 移除当前任务的一个或多个前驱关系，解除 each(task) -> this 依赖。
-    /// @tparam Ts 每个参数必须为 Task 类型。
+    /// @tparam Ts 每个参数必须为 Task 或其公有派生类型。
     /// @param tasks 需要解除的前驱任务。
     /// @return *this。
     template <typename... Ts>
-        requires (sizeof...(Ts) > 0) && (std::same_as<std::remove_cvref_t<Ts>, Task> && ...)
+        requires (sizeof...(Ts) > 0) && (std::derived_from<std::remove_cvref_t<Ts>, Task> && ...)
     Task& remove_predecessor(Ts&&... tasks) noexcept;
 
     /// @brief 移除当前任务的一个或多个后继关系，解除 this -> each(task) 依赖。
-    /// @tparam Ts 每个参数必须为 Task 类型。
+    /// @tparam Ts 每个参数必须为 Task 或其公有派生类型。
     /// @param tasks 需要解除的后继任务。
     /// @return *this。
     template <typename... Ts>
-        requires (sizeof...(Ts) > 0) && (std::same_as<std::remove_cvref_t<Ts>, Task> && ...)
+        requires (sizeof...(Ts) > 0) && (std::derived_from<std::remove_cvref_t<Ts>, Task> && ...)
     Task& remove_successor(Ts&&... tasks) noexcept;
 
     /// @brief 清空所有前驱关系，解除所有节点到当前任务的依赖。
@@ -494,6 +500,7 @@ public:
     void for_each_predecessor(F&& visitor) const noexcept(std::is_nothrow_invocable_v<F&, TaskView>);
 
     /// @brief 遍历当前任务的所有后继任务，对每个调用 visitor(Task{successor})。
+    /// @note 执行器可能重排普通节点的后继，遍历顺序不保证跨轮次稳定。
     /// @tparam F 可调用对象，接收 Task 句柄。
     /// @param visitor 访问器，非 const 重载允许修改后继节点的属性。
     /// @note 空句柄直接返回，不调用 visitor。
@@ -502,6 +509,7 @@ public:
     void for_each_successor(F&& visitor) noexcept(std::is_nothrow_invocable_v<F&, Task>);
 
     /// @brief const 重载 —— 遍历时提供 `TaskView` 只读句柄，禁止修改后继节点。
+    /// @note 普通节点的后继顺序不保证跨轮次稳定。
     /// @note 空句柄直接返回，不调用 visitor。
     template <typename F>
         requires std::invocable<F&, TaskView>
@@ -700,7 +708,7 @@ inline Task& Task::succeed(Ts&&... tasks) {
 }
 
 template <typename... Ts>
-    requires (sizeof...(Ts) > 0) && (std::same_as<std::remove_cvref_t<Ts>, Task> && ...)
+    requires (sizeof...(Ts) > 0) && (std::derived_from<std::remove_cvref_t<Ts>, Task> && ...)
 inline Task& Task::remove_predecessor(Ts&&... tasks) noexcept {
     TFL_ASSERT(m_work);
     TFL_ASSERT((tasks.m_work && ...));
@@ -709,7 +717,7 @@ inline Task& Task::remove_predecessor(Ts&&... tasks) noexcept {
 }
 
 template <typename... Ts>
-    requires (sizeof...(Ts) > 0) && (std::same_as<std::remove_cvref_t<Ts>, Task> && ...)
+    requires (sizeof...(Ts) > 0) && (std::derived_from<std::remove_cvref_t<Ts>, Task> && ...)
 inline Task& Task::remove_successor(Ts&&... tasks) noexcept {
     TFL_ASSERT(m_work);
     TFL_ASSERT((tasks.m_work && ...));

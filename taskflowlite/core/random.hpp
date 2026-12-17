@@ -7,8 +7,8 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <type_traits>
 
 #if defined(_MSC_VER)
@@ -93,7 +93,7 @@ public:
     /// @param s  种子值（通常是 hash(thread_id)）。
     /// @param bound 预绑定上界（通常是 num_queues），operator() 返回 [0, bound)。
     /// @pre `bound > 0`。
-    constexpr void seed(std::uint64_t s, std::uint32_t bound) noexcept {
+    constexpr void seed(std::uint64_t s, std::size_t bound) noexcept {
         m_state = s;
         m_bound = bound;
     }
@@ -105,7 +105,7 @@ public:
     /// @brief 只更新无参生成接口使用的预绑定范围。
     /// @param bound 不包含的上界。
     /// @pre `bound > 0`。
-    constexpr void bind(std::uint32_t bound) noexcept { m_bound = bound; }
+    constexpr void bind(std::size_t bound) noexcept { m_bound = bound; }
 
     // ════════════════════════════════════════════════
     //  生成接口
@@ -116,8 +116,8 @@ public:
     /// Work-Stealing 受害者选择的主调用。
     /// @return `[0, m_bound)` 内的近似均匀随机数。
     /// @pre 预绑定上界 `m_bound > 0`。
-    [[nodiscard]] constexpr std::uint32_t operator()() noexcept {
-        return static_cast<std::uint32_t>(detail::mulhi64(next(), m_bound));
+    [[nodiscard]] constexpr std::size_t operator()() noexcept {
+        return static_cast<std::size_t>(detail::mulhi64(next(), m_bound));
     }
 
     /// @brief 生成 [0, n) 的半开区间随机数，允许临时覆盖预绑定范围。
@@ -157,7 +157,7 @@ public:
 
 private:
     std::uint64_t m_state = 0x8D0B73B52EA17D89ULL;  ///< 引擎状态（非零默认种子）。
-    std::uint32_t m_bound = 1;                        ///< 预绑定上界。
+    std::size_t   m_bound = 1;                      ///< 预绑定的队列索引上界。
 };
 
 static_assert(tfl::detail::mulhi64(0xFFFFFFFF'FFFFFFFFULL, 2) == 1);

@@ -1166,7 +1166,7 @@ TFL_FORCE_INLINE void Work::_register_async_dependencies(I first, S last) {
 template <std::forward_iterator I, std::sentinel_for<I> S>
     requires std::convertible_to<std::iter_reference_t<I>, Work*>
 TFL_NOINLINE TFL_COLD void Work::_rollback_async_dependencies(I first, I processed_end, S last) noexcept {
-    auto num_unlinked = static_cast<std::uint32_t>(std::ranges::distance(processed_end, last));
+    auto num_unlinked = static_cast<std::size_t>(std::ranges::distance(processed_end, last));
 
     for (; first != processed_end; ++first) {
         Work* const predecessor = *first;
@@ -1243,8 +1243,8 @@ inline bool Work::_has_path_without_jump(const Work* from, const Work* to) const
         return false;
     }
 
-    // 目标节点没有后继，不可能形成返回路径。
-    if (from->m_num_successors == 0) {
+    // 自环已由 _can_precede 处理。返回路径必须同时有起点出边和终点入边。
+    if (from->m_num_successors == 0 || to->_num_predecessors() == 0) {
         return false;
     }
 
@@ -1284,6 +1284,7 @@ inline bool Work::_has_path_without_jump(const Work* from, const Work* to) const
 
 inline void Work::_acquire(Semaphore* sem, std::size_t count) {
     if (!sem) TFL_THROW(Exception("cannot acquire null semaphore."));
+    if (count > sem->max_value()) TFL_THROW(Exception("acquire count exceeds semaphore capacity."));
 
     auto& acquires = _ensure_semaphore_data().acquires;
 
@@ -1303,6 +1304,7 @@ inline void Work::_acquire(Semaphore* sem, std::size_t count) {
 
 inline void Work::_release(Semaphore* sem, std::size_t count) {
     if (!sem) TFL_THROW(Exception("cannot release null semaphore."));
+    if (count > sem->max_value()) TFL_THROW(Exception("release count exceeds semaphore capacity."));
 
     auto& sd = _ensure_semaphore_data();
 

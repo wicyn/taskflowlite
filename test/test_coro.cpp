@@ -80,6 +80,11 @@ TEST_CASE("Coro: callable concepts and non-owning public surface", "[coro][conce
     STATIC_REQUIRE(tfl::coro_task<const tfl::CoroTask<int>&>);
     STATIC_REQUIRE_FALSE(tfl::coro_task<tfl::AsyncFuture<int>>);
     STATIC_REQUIRE(tfl::coro_invocable<CoroObject>);
+    using Task = tfl::CoroTask<int>;
+    STATIC_REQUIRE(tfl::coro_invocable<Task (*)(tfl::Coro&)>);
+    STATIC_REQUIRE_FALSE(tfl::coro_invocable<const Task (*)(tfl::Coro&)>);
+    STATIC_REQUIRE_FALSE(tfl::coro_invocable<Task& (*)(tfl::Coro&)>);
+    STATIC_REQUIRE_FALSE(tfl::coro_invocable<Task&& (*)(tfl::Coro&)>);
     STATIC_REQUIRE(std::same_as<tfl::coro_result_t<CoroObject>, int>);
     STATIC_REQUIRE_FALSE(tfl::basic_invocable<CoroObject>);
     STATIC_REQUIRE_FALSE(tfl::runtime_invocable<CoroObject>);

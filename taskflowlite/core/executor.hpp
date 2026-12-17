@@ -540,8 +540,7 @@ public:
     [[nodiscard]] std::size_t num_waiters() const noexcept;
 
     /// @brief 返回 Worker 在窃取阶段可选择的队列总数。
-    /// @return Worker 本地队列数量与共享分片数量之和，即
-    ///         `num_workers() + bit_width(num_workers())`。
+    /// @return Worker 本地队列数量与共享分片数量之和，当前为 `2 * num_workers()`。
     [[nodiscard]] std::size_t num_queues() const noexcept;
 
     /// @brief 返回当前活跃顶层拓扑计数的瞬时值。
@@ -1269,8 +1268,8 @@ inline void Executor::_publish_startup(StartupState state) noexcept {
 
 inline void Executor::_spawn(std::size_t num_workers) {
     const std::size_t num_queues = this->num_queues();
-    const auto max_steals = static_cast<std::uint32_t>(num_queues * 2);
-    const auto max_yields = static_cast<std::uint32_t>(std::size_t{64} * std::bit_width(num_workers));
+    const std::size_t max_steals = num_queues * 2;
+    const std::size_t max_yields = std::size_t{64} * std::bit_width(num_workers);
 #if !TFL_USE_WORKER_TLS
     m_tid_to_worker.reserve(num_workers);
 #endif
@@ -1295,7 +1294,7 @@ inline void Executor::_spawn(std::size_t num_workers) {
             // 在 on_start 之前绑定，允许生命周期钩子获取当前 Worker。
             s_worker_tls = {this, std::addressof(wr)};
 #endif
-            wr.m_rng.seed(std::hash<std::thread::id>{}(std::this_thread::get_id()), static_cast<std::uint32_t>(num_queues));
+            wr.m_rng.seed(std::hash<std::thread::id>{}(std::this_thread::get_id()), num_queues);
 
             if (m_handler) {
                 m_handler->on_start(wr);
@@ -1335,8 +1334,8 @@ inline Work* Executor::_wait_for_work(Worker& wr) noexcept {
 
 explore:
     std::size_t vtm = wr.m_vtm;
-    std::uint32_t num_steals = 0;
-    std::uint32_t num_yields = 0;
+    std::size_t num_steals = 0;
+    std::size_t num_yields = 0;
 
     // 阶段一、二：
     // 先在 m_max_steals 预算内持续快速窃取；
@@ -2024,8 +2023,8 @@ inline void Executor::_cowait_until(Worker& wr, Pred&& pred) noexcept(std::is_no
         }
 
         std::size_t vtm = wr.m_vtm;
-        std::uint32_t num_steals = 0;
-        std::uint32_t num_yields = 0;
+        std::size_t num_steals = 0;
+        std::size_t num_yields = 0;
 
         while (!std::invoke(pred)) {
             Work* w = (vtm < nw) ? m_workers[vtm].m_wslq.steal() : m_shared_stacks[vtm - nw].steal();

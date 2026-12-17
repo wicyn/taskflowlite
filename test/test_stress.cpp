@@ -10,6 +10,7 @@
 
 #include "test_common.hpp"
 
+#include <cstdint>
 #include <random>
 #include <set>
 #include <numeric>
@@ -24,7 +25,7 @@ using tfl_test::TestEnv;
 TEST_CASE("Stress: 100K silent_async", "[stress][async]") {
     TestEnv env(8);
     constexpr int N = 100'000;
-    std::atomic<long> sum{0};
+    std::atomic<std::int64_t> sum{0};
 
     for (int i = 0; i < N; ++i) {
         env.executor.silent_async([&, i] {
@@ -34,7 +35,7 @@ TEST_CASE("Stress: 100K silent_async", "[stress][async]") {
     env.executor.wait_for_all();
 
     // 求和 0..N-1 = N*(N-1)/2
-    REQUIRE(sum.load() == static_cast<long>(N) * (N - 1) / 2);
+    REQUIRE(sum.load() == std::int64_t{N} * (N - 1) / 2);
 }
 
 // ============================================================================

@@ -60,28 +60,28 @@ do {                                                                            
 
 #endif
 
-
-#define TFL_TRY_ACQUIRE_SEMAPHORES(work, worker, executor)                                  \
-    do {                                                                                    \
-            if ((work).m_semaphores && !(work).m_semaphores->acquires.empty()) {                \
+#define TFL_TRY_ACQUIRE_SEMAPHORES(work, worker, executor)                                  	\
+    do {                                                                                    	\
+        	if ((work).m_semaphores && !(work).m_semaphores->acquires.empty()) {                \
                 Work* first = nullptr;                                                          \
                 Work* last = nullptr;                                                           \
                 if (!(work)._try_acquire_semaphores(cache, first, last)) {                      \
                     (executor)._schedule_from_semaphore((worker), first);                       \
                     return;                                                                     \
-            }                                                                               \
-        }                                                                                   \
+            }                                                                               	\
+        }                                                                                   	\
     } while (false)
 
-#define TFL_RELEASE_SEMAPHORES(work, worker, executor)                                      \
-        do {                                                                                    \
+#define TFL_RELEASE_SEMAPHORES(work, worker, executor)                                      	\
+     do {                                                                                    	\
             if ((work).m_semaphores && !(work).m_semaphores->releases.empty()) {                \
                 Work* first = nullptr;                                                          \
                 Work* last = nullptr;                                                           \
                 (work)._release_semaphores(first, last);                                        \
                 (executor)._schedule_from_semaphore((worker), first);                           \
-        }                                                                                   \
+        }                                                                                   	\
     } while (false)
+
 
 
     // ============================================================================
@@ -126,8 +126,8 @@ public:
     /// @brief 从传入的 callable 复制或移动构造内部对象。
     template <typename U>
         requires std::constructible_from<F, U&&>
-    explicit BasicWork(U&& f) noexcept(noexcept(F{std::forward<U>(f)}))
-        : m_func{std::forward<U>(f)} {}
+    explicit BasicWork(U&& f) noexcept(std::is_nothrow_constructible_v<F, U&&>)
+        : m_func(std::forward<U>(f)) {}
 
     /// @brief 使用参数直接在内部存储中构造 callable。
     /// @note 不创建 F 临时对象，不要求 F 可复制或可移动。
@@ -169,8 +169,8 @@ public:
 
     template <typename U>
         requires std::constructible_from<F, U&&>
-    explicit BranchWork(U&& f) noexcept(noexcept(F{std::forward<U>(f)}))
-        : m_func{std::forward<U>(f)} {}
+    explicit BranchWork(U&& f) noexcept(std::is_nothrow_constructible_v<F, U&&>)
+        : m_func(std::forward<U>(f)) {}
 
     /// @brief 使用参数直接在内部存储中构造 callable。
     /// @note 不创建 F 临时对象，不要求 F 可复制或可移动。
@@ -212,8 +212,8 @@ public:
 
     template <typename U>
         requires std::constructible_from<F, U&&>
-    explicit MultiBranchWork(U&& f) noexcept(noexcept(F{std::forward<U>(f)}))
-        : m_func{std::forward<U>(f)} {}
+    explicit MultiBranchWork(U&& f) noexcept(std::is_nothrow_constructible_v<F, U&&>)
+        : m_func(std::forward<U>(f)) {}
 
     /// @brief 使用参数直接在内部存储中构造 callable。
     /// @note 不创建 F 临时对象，不要求 F 可复制或可移动。
@@ -255,8 +255,8 @@ public:
 
     template <typename U>
         requires std::constructible_from<F, U&&>
-    explicit JumpWork(U&& f) noexcept(noexcept(F{std::forward<U>(f)}))
-        : m_func{std::forward<U>(f)} {}
+    explicit JumpWork(U&& f) noexcept(std::is_nothrow_constructible_v<F, U&&>)
+        : m_func(std::forward<U>(f)) {}
 
     /// @brief 使用参数直接在内部存储中构造 callable。
     /// @note 不创建 F 临时对象，不要求 F 可复制或可移动。
@@ -298,8 +298,8 @@ public:
 
     template <typename U>
         requires std::constructible_from<F, U&&>
-    explicit MultiJumpWork(U&& f) noexcept(noexcept(F{std::forward<U>(f)}))
-        : m_func{std::forward<U>(f)} {}
+    explicit MultiJumpWork(U&& f) noexcept(std::is_nothrow_constructible_v<F, U&&>)
+        : m_func(std::forward<U>(f)) {}
 
     /// @brief 使用参数直接在内部存储中构造 callable。
     /// @note 不创建 F 临时对象，不要求 F 可复制或可移动。
@@ -341,8 +341,8 @@ public:
 
     template <typename U>
         requires std::constructible_from<F, U&&>
-    explicit RuntimeWork(U&& f) noexcept(noexcept(F{std::forward<U>(f)}))
-        : m_func{std::forward<U>(f)} {}
+    explicit RuntimeWork(U&& f) noexcept(std::is_nothrow_constructible_v<F, U&&>)
+        : m_func(std::forward<U>(f)) {}
 
     /// @brief 使用参数直接在内部存储中构造 callable。
     /// @note 不创建 F 临时对象，不要求 F 可复制或可移动。
@@ -388,8 +388,8 @@ public:
     /// @brief 从传入的 callable 复制或移动构造内部对象。
     template <typename U>
         requires std::constructible_from<F, U&&>
-    explicit CoroWork(U&& f) noexcept(noexcept(F{std::forward<U>(f)}))
-        : m_func{std::forward<U>(f)} {}
+    explicit CoroWork(U&& f) noexcept(std::is_nothrow_constructible_v<F, U&&>)
+        : m_func(std::forward<U>(f)) {}
 
     /// @brief 使用参数直接在内部存储中构造 callable。
     /// @note 不创建 F 临时对象，不要求 F 可复制或可移动。
@@ -459,8 +459,8 @@ public:
     /// @brief 从传入的 callable 复制或移动构造内部对象。
     template <typename U>
         requires std::constructible_from<F, U&&>
-    explicit SubFlowWork(U&& f) noexcept(noexcept(F{std::forward<U>(f)}) && noexcept(Graph{}))
-        : m_func{std::forward<U>(f)} {}
+    explicit SubFlowWork(U&& f) noexcept(std::is_nothrow_constructible_v<F, U&&> && noexcept(Graph{}))
+        : m_func(std::forward<U>(f)) {}
 
     /// @brief 使用参数直接在内部存储中构造 callable。
     /// @note 不创建 F 临时对象，不要求 F 可复制或可移动。
@@ -1075,9 +1075,9 @@ public:
     template <typename Ghs, typename V>
         requires std::constructible_from<GhStore, Ghs&&> && std::constructible_from<P, V&&>
     explicit ModuleInvoker(Ghs&& ghs, V&& pred)
-        noexcept(noexcept(GhStore{std::forward<Ghs>(ghs)}) && noexcept(P{std::forward<V>(pred)}))
-        : m_gh_store{std::forward<Ghs>(ghs)}
-        , m_pred{std::forward<V>(pred)} {}
+        noexcept(std::is_nothrow_constructible_v<GhStore, Ghs&&> && std::is_nothrow_constructible_v<P, V&&>)
+        : m_gh_store(std::forward<Ghs>(ghs))
+        , m_pred(std::forward<V>(pred)) {}
 
     /// @brief 原地构造子图持有者，并保存终止谓词。
     /// @param pred 终止谓词；返回 true 时停止迭代。
@@ -1086,9 +1086,9 @@ public:
     template <typename V, typename... Args>
         requires std::constructible_from<P, V&&> && std::constructible_from<GhStore, Args&&...>
     explicit ModuleInvoker(std::in_place_t, V&& pred, Args&&... args)
-        noexcept(std::is_nothrow_constructible_v<GhStore, Args&&...> && noexcept(P{std::forward<V>(pred)}))
+        noexcept(std::is_nothrow_constructible_v<GhStore, Args&&...> && std::is_nothrow_constructible_v<P, V&&>)
         : m_gh_store(std::forward<Args>(args)...)
-        , m_pred{std::forward<V>(pred)} {}
+        , m_pred(std::forward<V>(pred)) {}
 
     /// @brief 返回内部保存的子图持有者存储对象引用。
     /// @warning 引用不延长对象生命周期；对象销毁后失效。
@@ -1433,11 +1433,14 @@ public:
 
     template <typename Ghs, typename V, typename W>
         requires std::constructible_from<GhStore, Ghs&&> && std::constructible_from<P, V&&> && std::constructible_from<C, W&&>
-    explicit SilentAsyncModuleInvoker(Executor& executor, Topology* parent_topology, Ghs&& ghs, V&& pred, W&& callback) noexcept(noexcept(GhStore{std::forward<Ghs>(ghs)}) && noexcept(P{std::forward<V>(pred)}) && noexcept(C{std::forward<W>(callback)}))
+    explicit SilentAsyncModuleInvoker(Executor& executor, Topology* parent_topology, Ghs&& ghs, V&& pred, W&& callback)
+        noexcept(std::is_nothrow_constructible_v<GhStore, Ghs&&>
+                 && std::is_nothrow_constructible_v<P, V&&>
+                 && std::is_nothrow_constructible_v<C, W&&>)
         : TopologyStorage{executor, parent_topology}
-        , m_gh_store{std::forward<Ghs>(ghs)}
-        , m_pred{std::forward<V>(pred)}
-        , m_callback{std::forward<W>(callback)} {}
+        , m_gh_store(std::forward<Ghs>(ghs))
+        , m_pred(std::forward<V>(pred))
+        , m_callback(std::forward<W>(callback)) {}
 
     void invoke(Work& w, Worker& wr, Executor& exe, Work*& cache) noexcept {
         Graph& graph = this->graph();
@@ -1778,11 +1781,15 @@ public:
 
     template <typename Ghs, typename V, typename W>
         requires std::constructible_from<GhStore, Ghs&&> && std::constructible_from<P, V&&> && std::constructible_from<C, W&&>
-    explicit AsyncModuleInvoker(Executor& executor, Topology* parent_topology, Ghs&& ghs, V&& pred, W&& callback) noexcept(std::is_nothrow_default_constructible_v<ResultSlot<void>> && noexcept(GhStore{std::forward<Ghs>(ghs)}) && noexcept(P{std::forward<V>(pred)}) && noexcept(C{std::forward<W>(callback)}))
+    explicit AsyncModuleInvoker(Executor& executor, Topology* parent_topology, Ghs&& ghs, V&& pred, W&& callback)
+        noexcept(std::is_nothrow_default_constructible_v<ResultSlot<void>>
+                 && std::is_nothrow_constructible_v<GhStore, Ghs&&>
+                 && std::is_nothrow_constructible_v<P, V&&>
+                 && std::is_nothrow_constructible_v<C, W&&>)
         : Storage{executor, parent_topology}
-        , m_gh_store{std::forward<Ghs>(ghs)}
-        , m_pred{std::forward<V>(pred)}
-        , m_callback{std::forward<W>(callback)} {}
+        , m_gh_store(std::forward<Ghs>(ghs))
+        , m_pred(std::forward<V>(pred))
+        , m_callback(std::forward<W>(callback)) {}
 
     void invoke(Work& w, Worker& wr, Executor& exe, Work*& cache) noexcept {
         Graph& graph = this->graph();
@@ -2170,11 +2177,15 @@ public:
     /// @brief 从传入的子图持有者存储、终止谓词和完成回调构造模块。
     template <typename Ghs, typename V, typename W>
         requires std::constructible_from<GhStore, Ghs&&> && std::constructible_from<P, V&&> && std::constructible_from<C, W&&>
-    explicit AsyncTaskModuleInvoker(Executor& executor, Ghs&& ghs, V&& pred, W&& callback) noexcept(std::is_nothrow_default_constructible_v<ResultSlot<void>> && noexcept(GhStore{std::forward<Ghs>(ghs)}) && noexcept(P{std::forward<V>(pred)}) && noexcept(C{std::forward<W>(callback)}))
+    explicit AsyncTaskModuleInvoker(Executor& executor, Ghs&& ghs, V&& pred, W&& callback)
+        noexcept(std::is_nothrow_default_constructible_v<ResultSlot<void>>
+                 && std::is_nothrow_constructible_v<GhStore, Ghs&&>
+                 && std::is_nothrow_constructible_v<P, V&&>
+                 && std::is_nothrow_constructible_v<C, W&&>)
         : Storage{executor}
-        , m_gh_store{std::forward<Ghs>(ghs)}
-        , m_pred{std::forward<V>(pred)}
-        , m_callback{std::forward<W>(callback)} {}
+        , m_gh_store(std::forward<Ghs>(ghs))
+        , m_pred(std::forward<V>(pred))
+        , m_callback(std::forward<W>(callback)) {}
 
     /// @brief 原地构造子图持有者，并保存终止谓词和完成回调。
     /// @param executor 模块绑定的执行器。
@@ -2184,11 +2195,15 @@ public:
     /// @note 不创建 GhStore 临时对象，不要求 GhStore 可复制或可移动。
     template <typename V, typename W, typename... Args>
         requires std::constructible_from<P, V&&> && std::constructible_from<C, W&&> && std::constructible_from<GhStore, Args&&...>
-    explicit AsyncTaskModuleInvoker(Executor& executor, std::in_place_t, V&& pred, W&& callback, Args&&... args) noexcept(std::is_nothrow_default_constructible_v<ResultSlot<void>> && std::is_nothrow_constructible_v<GhStore, Args&&...> && noexcept(P{std::forward<V>(pred)}) && noexcept(C{std::forward<W>(callback)}))
+    explicit AsyncTaskModuleInvoker(Executor& executor, std::in_place_t, V&& pred, W&& callback, Args&&... args)
+        noexcept(std::is_nothrow_default_constructible_v<ResultSlot<void>>
+                 && std::is_nothrow_constructible_v<GhStore, Args&&...>
+                 && std::is_nothrow_constructible_v<P, V&&>
+                 && std::is_nothrow_constructible_v<C, W&&>)
         : Storage{executor}
         , m_gh_store(std::forward<Args>(args)...)
-        , m_pred{std::forward<V>(pred)}
-        , m_callback{std::forward<W>(callback)} {}
+        , m_pred(std::forward<V>(pred))
+        , m_callback(std::forward<W>(callback)) {}
 
     /// @brief 返回内部保存的子图持有者存储对象引用。
     /// @warning 引用不延长对象生命周期；对象销毁后失效。

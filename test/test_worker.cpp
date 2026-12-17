@@ -55,7 +55,7 @@ TEST_CASE("Executor: worker count validation and idle metrics", "[worker][execut
     tfl::Executor executor(3);
     executor.wait_for_all();
     REQUIRE(executor.num_workers() == 3);
-    REQUIRE(executor.num_queues() > 0);
+    REQUIRE(executor.num_queues() == 2 * executor.num_workers());
     REQUIRE(executor.num_topologies() == 0);
     REQUIRE(executor.num_waiters() <= executor.num_workers());
 }

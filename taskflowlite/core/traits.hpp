@@ -371,9 +371,10 @@ concept runtime_invocable = std::invocable<std::decay_t<T>&, Runtime&> && !detai
 template <typename T>
 concept subflow_invocable = std::invocable<std::decay_t<T>&, SubFlow&> && !detail::coroutine_returnable<subflow_return_t<T>>;
 
-/// @brief `f(Coro&)` 可调用，并返回框架支持的 CoroTask。
+/// @brief `f(Coro&)` 可调用，并按值返回无 cv 限定的 CoroTask 以转交帧所有权。
 template <typename T>
-concept coro_invocable = std::invocable<std::decay_t<T>&, Coro&> && coro_task<coro_return_t<T>>;
+concept coro_invocable = std::invocable<std::decay_t<T>&, Coro&> && coro_task<coro_return_t<T>> &&
+                         std::same_as<coro_return_t<T>, std::remove_cvref_t<coro_return_t<T>>>;
 
 /// @brief 约束 `Ts...` 为 `{Semaphore, count, Semaphore, count, ...}` 交替序列。
 template <typename... Ts>

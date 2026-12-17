@@ -242,6 +242,7 @@ public:
 
     /// @brief 把 TFL 自定义操作转换为 CoroAwaiter。
     template <CoroOperation A>
+        requires std::constructible_from<A, A&&>
     [[nodiscard]] auto await_transform(A&& op) {
         return CoroAwaiter<A>{m_coro, std::forward<A>(op)};
     }

@@ -185,6 +185,7 @@ private:
     /// @brief D2 可视化导出。
     ///
     /// 将图中所有节点及其边以 D2 格式输出。
+    /// @pre 当前图和借用的模块图均已停止执行，导出期间图及借用资源必须存活且不变。
     /// @param ostream 输出流。
     void dump(std::ostream& ostream) const;
 
@@ -197,16 +198,11 @@ private:
     /// @note 插入失败时由本函数通过 `tfl::destroy()` 销毁传入节点。
     [[nodiscard]] Work* emplace(Work* work);
 
-    /// @brief 线性查找节点，找到后以 swap-with-last 移除并销毁。
+    /// @brief 移除并销毁节点。删除末项无需查找，其他节点线性查找后以末项填补空位。
     ///
     /// @param work 要删除的节点。
     ///
-    /// 算法步骤：
-    /// 1. 断开该节点的所有前驱和后继边（双向同步清理）
-    /// 2. 在 m_works 中找到目标位置（线性搜索）
-    /// 3. 用最后一个节点覆盖当前节点（swap-with-last）
-    /// 4. pop_back + destroy(work)
-    ///
+    /// 节点移出时同步断开其前驱和后继边。
     /// DAG 中节点遍历顺序不影响语义，改变物理顺序是安全的。
     ///
     /// @warning 调用方必须确保目标节点未处于执行状态（构建期单线程调用），
@@ -285,13 +281,12 @@ inline Work* Graph::extract(Work* const work) noexcept {
     if (!work || work->m_graph != this) {
         return nullptr;
     }
-    auto it = std::ranges::find(m_works, work);
-    TFL_ASSERT(it != m_works.end() && "target must exist in m_works");
-
     work->_clear_predecessors();
     work->_clear_successors();
 
-    if (it != std::prev(m_works.end())) {
+    if (work != m_works.back()) {
+        auto it = std::ranges::find(m_works, work);
+        TFL_ASSERT(it != m_works.end() && "target must exist in m_works");
         *it = m_works.back();
     }
     m_works.pop_back();

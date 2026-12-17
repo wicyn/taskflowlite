@@ -9,7 +9,6 @@
 
 #include <atomic>
 #include <cstddef>
-#include <cstdint>
 #include <thread>
 
 #include "macros.hpp"
@@ -73,11 +72,11 @@ private:
     /// @note Owner 按 LIFO 顺序访问，Stealer 按 FIFO 顺序窃取。
     BoundedQueue<Work*, TFL_DEFAULT_QUEUE_SIZE> m_wslq;
 
-    SplitMix64    m_rng;            ///< 随机数生成器（每个 Worker 独立序列）。
-    std::uint32_t m_vtm{0};         ///< 上次成功窃取的队列索引。
-    std::uint32_t m_max_steals{0};  ///< 进入 yield 阶段前允许连续执行的窃取次数。
-    std::uint32_t m_max_yields{0};  ///< 进入阻塞等待前允许连续执行的 yield 窃取次数。
-    std::uint32_t m_id{0};          ///< 所属 Executor 内的唯一索引。
+    SplitMix64  m_rng;            ///< 随机数生成器（每个 Worker 独立序列）。
+    std::size_t m_vtm{0};         ///< 下次优先尝试窃取的队列索引。
+    std::size_t m_max_steals{0};  ///< 进入 yield 阶段前允许连续执行的窃取次数。
+    std::size_t m_max_yields{0};  ///< 进入阻塞等待前允许连续执行的 yield 窃取次数。
+    std::size_t m_id{0};          ///< 所属 Executor 内的唯一索引。
 
     /// @brief 跨线程终止信号。
     /// @note 缓存行对齐，降低与前方 Worker 本地热数据之间的伪共享概率。

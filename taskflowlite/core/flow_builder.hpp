@@ -388,6 +388,7 @@ public:
     void erase(Task task) noexcept;
 
     /// @brief 按参数顺序从当前图断开并销毁多个节点。
+    /// @note 删除末项无需线性查找。若要删除整张图的全部节点，优先使用 clear()。
     /// @tparam Ts 一个或多个 Task 或其公有派生句柄类型。
     /// @param tasks 待删除节点的非拥有句柄；空句柄或其他图的节点会被忽略。
     /// @pre 任意两个有效句柄不得指向同一个底层节点。
@@ -415,6 +416,7 @@ public:
     [[nodiscard]] std::size_t size() const noexcept;
 
     /// @brief 按当前图的物理存储顺序访问每个节点。
+    /// @pre 不得与图执行并发。执行器可重排图中节点，遍历顺序不保证跨轮次稳定。
     /// @tparam F 可接收非拥有 `Task` 的 visitor 类型。
     /// @param visitor 对每个节点调用一次的 callable。
     /// @throws ... visitor 抛出的异常在其调用不是 noexcept 时原样传播。
