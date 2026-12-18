@@ -58,7 +58,7 @@ TEST_CASE("Module: fixed-count loop", "[subflow][repeat]") {
     inner.emplace([&] { hits.fetch_add(1); });
 
     tfl::Flow main_flow;
-    main_flow.emplace(std::move(inner), static_cast<std::uint64_t>(LOOPS));
+    main_flow.emplace(std::move(inner), static_cast<tfl::iteration_t>(LOOPS));
 
     env.executor.async(main_flow).wait();
     REQUIRE(hits.load() == LOOPS);
@@ -79,7 +79,7 @@ TEST_CASE("Module: predicate-driven loop", "[subflow][predicate]") {
     inner.emplace([&] { hits.fetch_add(1); });
 
     tfl::Flow main_flow;
-    main_flow.emplace(std::move(inner), [](std::uint64_t iteration) noexcept {
+    main_flow.emplace(std::move(inner), [](tfl::iteration_t iteration) noexcept {
         return iteration >= TARGET;  // 返回 true 表示 TARGET 次迭代后停止
     });
 
@@ -175,7 +175,7 @@ TEST_CASE("SubFlow: repeated parent rebuilds children", "[subflow][dynamic][repe
         (void)sf.emplace([&] { ++count; });
         sf.run();
     });
-    env.executor.async(flow, 10ULL).get();
+    env.executor.async(flow, tfl::iteration_t{10}).get();
     REQUIRE(starts_empty);
     REQUIRE(count == 10);
 }

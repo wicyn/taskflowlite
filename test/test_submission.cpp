@@ -11,7 +11,7 @@ template <typename Submitter, std::integral I>
 void submit_graph(Submitter& submitter, tfl::Flow& flow, int mode,
                   I num, int& callbacks) {
     auto callback = [&] { ++callbacks; };
-    auto predicate = [num](std::uint64_t iteration) { return iteration == static_cast<std::uint64_t>(num); };
+    auto predicate = [num](tfl::iteration_t iteration) { return iteration == static_cast<tfl::iteration_t>(num); };
     auto predecessor = submitter.async([] {});
     switch (mode) {
     case 0: (void)submitter.async(flow, predecessor); break;
@@ -34,7 +34,7 @@ void submit_graph(Submitter& submitter, tfl::Flow& flow, int mode,
 
 /// @test [submission][graph] 三种提交上下文覆盖相同的图重载。
 TEMPLATE_TEST_CASE("Submission: graph overloads with integral counts callbacks and future dependencies",
-                   "[submission][graph][count]", bool, std::uint8_t, int, std::uint64_t) {
+                   "[submission][graph][count]", bool, std::uint8_t, int, tfl::iteration_t) {
     TestEnv env(1);
     const auto num = static_cast<TestType>(GENERATE(0, 3));
     const int context = GENERATE(0, 1, 2);

@@ -715,20 +715,20 @@ auto module = outer.emplace(child);
 ## 12.1 定次重复
 
 ```cpp
-auto module = outer.emplace(child, std::uint64_t{3});
+auto module = outer.emplace(child, tfl::iteration_t{3});
 ```
 
-表示最多执行子图 3 次。空子图、停止或异常都可能让实际次数提前结束。
+表示最多执行子图 3 次。空子图、停止或异常都可能让实际次数提前结束。框架将整数次数转换为 `tfl::iteration_t`（即 `std::uintmax_t`）并按值保存。有符号负数会转换成很大的无符号次数。
 
 ## 12.2 谓词控制
 
 ```cpp
-auto module = outer.emplace(child, [](std::uint64_t iteration) {
+auto module = outer.emplace(child, [](tfl::iteration_t iteration) {
     return iteration == 5;   // true 表示停止
 });
 ```
 
-每次激活从索引 0 开始，在执行该轮之前检查。返回 true 停止，返回 false 执行该轮。非负整数次数按值捕获；有符号负数会转换成很大的无符号次数。
+每次激活时，`tfl::iteration_t` 类型的索引从 0 开始。框架在每轮执行前将索引传给谓词。谓词返回 `true` 时停止，返回 `false` 时执行该轮。
 
 ## 12.3 模块与外层图重复执行
 
@@ -757,14 +757,14 @@ main.linearize(input, module, output);
 ### 固定重复 N 次
 
 ```cpp
-auto warmup = main.emplace(decode, std::uint64_t{5});
+auto warmup = main.emplace(decode, tfl::iteration_t{5});
 ```
 
 ### 由谓词决定是否继续
 
 ```cpp
 std::atomic<bool> done{false};
-auto loop = main.emplace(decode, [&](std::uint64_t) {
+auto loop = main.emplace(decode, [&](tfl::iteration_t) {
     return done.load(std::memory_order_acquire);
 });
 ```
@@ -1164,7 +1164,7 @@ executor.async(flow, 10).get();
 谓词：
 
 ```cpp
-executor.async(flow, [&](std::uint64_t iteration) {
+executor.async(flow, [&](tfl::iteration_t iteration) {
     return iteration == 10 || stop_condition();
 }).get();
 ```
@@ -2795,7 +2795,7 @@ c1.precede(c2);
 
 tfl::Flow outer("outer");
 auto begin  = outer.emplace([] { std::cout << "begin\n"; });
-auto module = outer.emplace(child, std::uint64_t{3});
+auto module = outer.emplace(child, tfl::iteration_t{3});
 auto end    = outer.emplace([&] { std::cout << "calls=" << calls << '\n'; });
 outer.linearize(begin, module, end);
 

@@ -11,7 +11,6 @@
 #include <atomic>
 #include <concepts>
 #include <cstddef>
-#include <cstdint>
 #include <exception>
 #include <memory>
 #include <utility>
@@ -76,14 +75,14 @@ public:
     /// @param num 循环次数。
     /// @param cb 全部循环完成后调用的无参回调。
     /// @note 新任务默认继承本组的停止请求。
-    /// @warning 有符号负数会按无符号转换规则转换为 `std::uint64_t`。
+    /// @warning 有符号负数会按无符号转换规则转换为 `iteration_t`。
     template <bool InheritStop = true, mutable_graph_holder Gh, std::integral I, callback C = noop_callback>
         requires capturable<C>
     void silent_async(Gh&& gh, I num, C&& cb = C{});
 
     /// @brief Fire-and-forget 提交由谓词控制循环终止的子图。
     /// @tparam Gh 满足 mutable_graph_holder concept 的子图持有者类型。
-    /// @tparam P 接收从 0 开始的 std::uint64_t 迭代索引，返回 bool 的终止谓词类型。
+    /// @tparam P 接收从 0 开始的 iteration_t 迭代索引，返回 bool 的终止谓词类型。
     /// @tparam C 完成回调类型，默认不执行回调。
     /// @param gh 要执行的子图。
     /// @param pred 每轮前调用；返回 true 时停止继续循环。
@@ -158,7 +157,7 @@ public:
     /// @param deps 可选前驱任务；所有未完成依赖解除后当前任务才进入调度队列。
     /// @return 与本次执行关联的 `AsyncFuture<void>`。
     /// @note 新任务默认继承本组的停止请求。
-    /// @warning 有符号负数会按无符号转换规则转换为 `std::uint64_t`。
+    /// @warning 有符号负数会按无符号转换规则转换为 `iteration_t`。
     template <bool InheritStop = true, mutable_graph_holder Gh, std::integral I, async_future... Deps>
     [[nodiscard]] auto async(Gh&& gh, I num, Deps&&... deps) -> AsyncFuture<void>;
 
@@ -173,14 +172,14 @@ public:
     /// @param deps 可选前驱任务；所有未完成依赖解除后当前任务才进入调度队列。
     /// @return 与本次执行关联的 `AsyncFuture<void>`。
     /// @note 新任务默认继承本组的停止请求。
-    /// @warning 有符号负数会按无符号转换规则转换为 `std::uint64_t`。
+    /// @warning 有符号负数会按无符号转换规则转换为 `iteration_t`。
     template <bool InheritStop = true, mutable_graph_holder Gh, std::integral I, callback C, async_future... Deps>
         requires capturable<C>
     [[nodiscard]] auto async(Gh&& gh, I num, C&& cb, Deps&&... deps) -> AsyncFuture<void>;
 
     /// @brief 异步执行由谓词控制循环终止的子图并返回结果通道。
     /// @tparam Gh 满足 mutable_graph_holder concept 的子图持有者类型。
-    /// @tparam P 接收从 0 开始的 std::uint64_t 迭代索引，返回 bool 的终止谓词类型。
+    /// @tparam P 接收从 0 开始的 iteration_t 迭代索引，返回 bool 的终止谓词类型。
     /// @tparam Deps 前驱异步任务类型包。
     /// @param gh 要执行的子图。
     /// @param pred 每轮前调用；返回 true 时停止继续循环。
@@ -193,7 +192,7 @@ public:
 
     /// @brief 异步执行由谓词控制循环终止的子图，在结束后调用回调并返回结果通道。
     /// @tparam Gh 满足 mutable_graph_holder concept 的子图持有者类型。
-    /// @tparam P 接收从 0 开始的 std::uint64_t 迭代索引，返回 bool 的终止谓词类型。
+    /// @tparam P 接收从 0 开始的 iteration_t 迭代索引，返回 bool 的终止谓词类型。
     /// @tparam C 完成回调类型。
     /// @tparam Deps 前驱异步任务类型包。
     /// @param gh 要执行的子图。
@@ -426,15 +425,13 @@ inline AsyncFuture<R> TaskGroup::_launch_async(Work* work, ResultSlot<R>* result
 template <bool InheritStop, mutable_graph_holder Gh, callback C>
     requires capturable<C>
 inline void TaskGroup::silent_async(Gh&& gh, C&& cb) {
-    silent_async<InheritStop>(std::forward<Gh>(gh), 1ULL, std::forward<C>(cb));
+    silent_async<InheritStop>(std::forward<Gh>(gh), iteration_t{1}, std::forward<C>(cb));
 }
 
 template <bool InheritStop, mutable_graph_holder Gh, std::integral I, callback C>
     requires capturable<C>
 inline void TaskGroup::silent_async(Gh&& gh, I num, C&& cb) {
-    silent_async<InheritStop>(std::forward<Gh>(gh), [count = static_cast<std::uint64_t>(num)](std::uint64_t iteration) noexcept {
-        return iteration >= count;
-    }, std::forward<C>(cb));
+    silent_async<InheritStop>(std::forward<Gh>(gh), detail::module_iteration_limit{num}, std::forward<C>(cb));
 }
 
 template <bool InheritStop, mutable_graph_holder Gh, module_predicate P, callback C>
@@ -488,13 +485,13 @@ inline void TaskGroup::silent_async(T&& task) {
 
 template <bool InheritStop, mutable_graph_holder Gh, async_future... Deps>
 inline auto TaskGroup::async(Gh&& gh, Deps&&... deps) -> AsyncFuture<void> {
-    return async<InheritStop>(std::forward<Gh>(gh), 1ULL, noop_callback{}, std::forward<Deps>(deps)...);
+    return async<InheritStop>(std::forward<Gh>(gh), iteration_t{1}, noop_callback{}, std::forward<Deps>(deps)...);
 }
 
 template <bool InheritStop, mutable_graph_holder Gh, callback C, async_future... Deps>
     requires capturable<C>
 inline auto TaskGroup::async(Gh&& gh, C&& cb, Deps&&... deps) -> AsyncFuture<void> {
-    return async<InheritStop>(std::forward<Gh>(gh), 1ULL, std::forward<C>(cb), std::forward<Deps>(deps)...);
+    return async<InheritStop>(std::forward<Gh>(gh), iteration_t{1}, std::forward<C>(cb), std::forward<Deps>(deps)...);
 }
 
 template <bool InheritStop, mutable_graph_holder Gh, std::integral I, async_future... Deps>
@@ -505,9 +502,7 @@ inline auto TaskGroup::async(Gh&& gh, I num, Deps&&... deps) -> AsyncFuture<void
 template <bool InheritStop, mutable_graph_holder Gh, std::integral I, callback C, async_future... Deps>
     requires capturable<C>
 inline auto TaskGroup::async(Gh&& gh, I num, C&& cb, Deps&&... deps) -> AsyncFuture<void> {
-    return async<InheritStop>(std::forward<Gh>(gh), [count = static_cast<std::uint64_t>(num)](std::uint64_t iteration) noexcept {
-        return iteration >= count;
-    }, std::forward<C>(cb), std::forward<Deps>(deps)...);
+    return async<InheritStop>(std::forward<Gh>(gh), detail::module_iteration_limit{num}, std::forward<C>(cb), std::forward<Deps>(deps)...);
 }
 
 template <bool InheritStop, mutable_graph_holder Gh, module_predicate P, async_future... Deps>

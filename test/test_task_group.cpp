@@ -60,18 +60,18 @@ TEST_CASE("TaskGroup: graph overloads", "[task-group][graph]") {
         (void)flow.emplace([&] { ++count; });
         tfl::TaskGroup group(rt);
         auto callback = [&] { ++callbacks; };
-        auto predicate = [](std::uint64_t iteration) { return iteration == 3; };
+        auto predicate = [](tfl::iteration_t iteration) { return iteration == 3; };
         switch (mode) {
         case 0: (void)group.async(flow); break;
         case 1: (void)group.async(flow, callback); break;
-        case 2: (void)group.async(flow, 3ULL); break;
-        case 3: (void)group.async(flow, 3ULL, callback); break;
+        case 2: (void)group.async(flow, tfl::iteration_t{3}); break;
+        case 3: (void)group.async(flow, tfl::iteration_t{3}, callback); break;
         case 4: (void)group.async(flow, predicate); break;
         case 5: (void)group.async(flow, predicate, callback); break;
         case 6: group.silent_async(flow); break;
         case 7: group.silent_async(flow, callback); break;
-        case 8: group.silent_async(flow, 3ULL); break;
-        case 9: group.silent_async(flow, 3ULL, callback); break;
+        case 8: group.silent_async(flow, tfl::iteration_t{3}); break;
+        case 9: group.silent_async(flow, tfl::iteration_t{3}, callback); break;
         case 10: group.silent_async(flow, predicate); break;
         case 11: group.silent_async(flow, predicate, callback); break;
         case 12: group.run(flow); break;

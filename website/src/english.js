@@ -2,6 +2,7 @@ const contracts = {
   Executor:'Construct with a positive worker count. The executor owns its threads, not borrowed graphs or handlers. Its destructor waits for outstanding top-level work.',
   Flow:'Owns the static graph. Keep it stable during execution. Use the inherited FlowBuilder methods to create and edit nodes.',
   FlowBuilder:'Construct tasks, modules and dependency chains. Finish edits before submission. Returned Task handles borrow nodes.',
+  iteration_t:'Unsigned type for graph repeat counts and the zero-based index passed to each stop predicate.',
   Task:'A non-owning handle. Set dependencies, permits and observers while the graph is idle. Erasing its node invalidates the handle.',
   TaskView:'Inspect a borrowed node and its neighbors without editing them. The graph must outlive the view.',
   TaskObject:'Construct even a non-movable callable in place. Access its stored state between runs without replacing the execution body.',

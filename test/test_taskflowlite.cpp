@@ -221,7 +221,7 @@ TEST_CASE("Module: Predicate Condition Loop", "[subflow]") {
     sub_flow.emplace([&] { runs.fetch_add(1); });
 
     // 谓词在每轮之前检查从零开始的索引。
-    main_flow.emplace(std::move(sub_flow), [](std::uint64_t iteration) noexcept {
+    main_flow.emplace(std::move(sub_flow), [](tfl::iteration_t iteration) noexcept {
         return iteration == 4;
     });
     tfl::Executor executor(2);
@@ -307,7 +307,7 @@ TEST_CASE("Executor: Flow Callbacks and Submissions", "[executor]") {
     flow.emplace([&] { runs.fetch_add(1); });
 
     // 提交多次执行并附带回调
-    executor.async(flow, 3ULL, [&] { cb_called.store(true); }).wait();
+    executor.async(flow, tfl::iteration_t{3}, [&] { cb_called.store(true); }).wait();
 
     REQUIRE(runs.load() == 3);
     REQUIRE(cb_called.load() == true);

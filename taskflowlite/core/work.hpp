@@ -651,7 +651,7 @@ private:
     /// @param iteration 本次执行中从 0 开始的迭代索引。
     /// @return predicate 的返回值；发生异常时返回 true。
     template <module_predicate P>
-    TFL_FORCE_INLINE bool _invoke_predicate(P& predicate, const std::uint64_t iteration) noexcept {
+    TFL_FORCE_INLINE bool _invoke_predicate(P& predicate, const iteration_t iteration) noexcept {
         if constexpr (noexcept_module_predicate<P>) {
             return std::invoke(predicate, iteration);
         } else {

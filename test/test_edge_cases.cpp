@@ -39,7 +39,7 @@ TEST_CASE("Edge: Empty Flow repeated execution", "[edge][empty][repeat]") {
     tfl::Flow flow;
     std::atomic<int> cb{0};
 
-    env.executor.async(flow, 5ULL, [&]() noexcept { cb.fetch_add(1); })
+    env.executor.async(flow, tfl::iteration_t{5}, [&]() noexcept { cb.fetch_add(1); })
                 .wait();
     REQUIRE(cb.load() == 1);  // 回调仅执行一次
 }
@@ -66,7 +66,7 @@ TEST_CASE("Edge: Single node repeated N times", "[edge][single][repeat]") {
     std::atomic<int> n{0};
     flow.emplace([&] { n.fetch_add(1); });
 
-    env.executor.async(flow, 50ULL).wait();
+    env.executor.async(flow, tfl::iteration_t{50}).wait();
     REQUIRE(n.load() == 50);
 }
 

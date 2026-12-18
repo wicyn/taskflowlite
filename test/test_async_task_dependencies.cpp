@@ -159,15 +159,15 @@ TEST_CASE("AsyncTask: deferred graph overloads accept mixed start dependencies",
     tfl::Flow flow;
     (void)flow.emplace([&] { order_ok = order_ok && value == 42; ++count; });
     auto callback = [&] { ++callbacks; };
-    auto predicate = [](std::uint64_t iteration) { return iteration == 3; };
+    auto predicate = [](tfl::iteration_t iteration) { return iteration == 3; };
     auto a = env.executor.defer_async([&] { value = 42; }).start();
     auto future = env.executor.async([] { return 7; });
     tfl::AsyncTask<void> task;
     switch (mode) {
     case 0: task = env.executor.defer_async(flow); break;
     case 1: task = env.executor.defer_async(flow, callback); break;
-    case 2: task = env.executor.defer_async(flow, 3ULL); break;
-    case 3: task = env.executor.defer_async(flow, 3ULL, callback); break;
+    case 2: task = env.executor.defer_async(flow, tfl::iteration_t{3}); break;
+    case 3: task = env.executor.defer_async(flow, tfl::iteration_t{3}, callback); break;
     case 4: task = env.executor.defer_async(flow, predicate); break;
     case 5: task = env.executor.defer_async(flow, predicate, callback); break;
     default: FAIL("Unknown generated case");

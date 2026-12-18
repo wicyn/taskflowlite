@@ -176,34 +176,57 @@ template <typename P, typename... Args>
 concept noexcept_predicate = predicate<P, Args...> &&
                              std::is_nothrow_invocable_v<std::decay_t<P>&, Args...>;
 
-/// @brief 子图终止谓词，接收从 0 开始的 uint64_t 迭代索引；返回 true 时结束执行。
+/// @brief 子图的执行次数和从 0 开始的迭代索引类型。
+using iteration_t = std::uintmax_t;
+
+/// @brief 子图终止谓词，接收当前迭代索引，返回 true 时结束执行。
 template <typename P>
-concept module_predicate = predicate<P, const std::uint64_t&> &&
+concept module_predicate = predicate<P, const iteration_t&> &&
                            !callback<P>;
 
 /// @brief 约束子图终止谓词调用不抛出异常。
 template <typename P>
 concept noexcept_module_predicate = module_predicate<P> &&
-                                    std::is_nothrow_invocable_v<std::decay_t<P>&, const std::uint64_t&>;
+                                    std::is_nothrow_invocable_v<std::decay_t<P>&, const iteration_t&>;
+
+namespace detail {
+
+/// @brief 按值保存子图的执行次数，达到上限时终止迭代。
+class module_iteration_limit {
+public:
+    template <std::integral I>
+    explicit constexpr module_iteration_limit(I num) noexcept : m_count(static_cast<iteration_t>(num)) {}
+
+    [[nodiscard]] constexpr bool operator()(iteration_t iteration) const noexcept {
+        return iteration >= m_count;
+    }
+
+private:
+    iteration_t m_count;
+};
+
+static_assert(noexcept_module_predicate<module_iteration_limit>);
+
+}  // namespace detail
 
 static_assert(predicate<decltype([]{ return true; })>);
 static_assert(!predicate<decltype([]{})>);
 
-static_assert(predicate<decltype([](std::uint64_t&) { return true; }), std::uint64_t&>);
-static_assert(!predicate<decltype([](std::uint64_t&) { return true; }), std::uint64_t>);
+static_assert(predicate<decltype([](iteration_t&) { return true; }), iteration_t&>);
+static_assert(!predicate<decltype([](iteration_t&) { return true; }), iteration_t>);
 
-static_assert(module_predicate<decltype([](std::uint64_t) { return true; })>);
-static_assert(module_predicate<decltype([](const std::uint64_t) { return true; })>);
-static_assert(module_predicate<decltype([](const std::uint64_t&) { return true; })>);
+static_assert(module_predicate<decltype([](iteration_t) { return true; })>);
+static_assert(module_predicate<decltype([](const iteration_t) { return true; })>);
+static_assert(module_predicate<decltype([](const iteration_t&) { return true; })>);
 
-static_assert(!module_predicate<decltype([](std::uint64_t&) { return true; })>);
-static_assert(!module_predicate<decltype([](std::uint64_t&&) { return true; })>);
-static_assert(!module_predicate<decltype([](const std::uint64_t&&) { return true; })>);
+static_assert(!module_predicate<decltype([](iteration_t&) { return true; })>);
+static_assert(!module_predicate<decltype([](iteration_t&&) { return true; })>);
+static_assert(!module_predicate<decltype([](const iteration_t&&) { return true; })>);
 static_assert(!module_predicate<decltype([] { return true; })>);
-static_assert(!module_predicate<decltype([](std::uint64_t) { return 0; })>);
+static_assert(!module_predicate<decltype([](iteration_t) { return 0; })>);
 
-static_assert(noexcept_module_predicate<decltype([](std::uint64_t) noexcept { return true; })>);
-static_assert(!noexcept_module_predicate<decltype([](std::uint64_t) { return true; })>);
+static_assert(noexcept_module_predicate<decltype([](iteration_t) noexcept { return true; })>);
+static_assert(!noexcept_module_predicate<decltype([](iteration_t) { return true; })>);
 
 static_assert(callback<decltype([]{})>);
 static_assert(!callback<decltype([]{ return true; })>);

@@ -333,7 +333,7 @@ TEST_CASE("Task: callable protocols preserve successor edges", "[task][work]") {
         case 5: task = flow.emplace([&](tfl::MultiJump& jump) { ++count; jump.select(0); }); break;
         case 6: task = flow.emplace([&](tfl::SubFlow& sf) { (void)sf.emplace([&] { ++count; }); sf.run(); }); break;
         case 7: task = flow.emplace(inner); break;
-        case 8: task = flow.emplace(inner, 2ULL); break;
+        case 8: task = flow.emplace(inner, tfl::iteration_t{2}); break;
         default: FAIL("Unknown generated case");
     }
     task.precede(finish);

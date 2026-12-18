@@ -142,7 +142,7 @@ public:
     /// @param gh   任务图持有者。
     /// @param num  循环次数；0 表示不执行子图。
     /// @param cb   完成回调，省略则不回调。
-    /// @warning 有符号负数会按无符号转换规则转换为 `std::uint64_t`。
+    /// @warning 有符号负数会按无符号转换规则转换为 `iteration_t`。
     template <mutable_graph_holder Gh, std::integral I, callback C = noop_callback>
         requires capturable<C>
     void silent_async(Gh&& gh, I num, C&& cb = C{});
@@ -239,7 +239,7 @@ public:
     /// @param num 循环次数。
     /// @param deps 前置依赖列表。
     /// @return AsyncFuture<void>。
-    /// @warning 有符号负数会按无符号转换规则转换为 `std::uint64_t`。
+    /// @warning 有符号负数会按无符号转换规则转换为 `iteration_t`。
     template <mutable_graph_holder Gh, std::integral I, async_future... Deps>
     [[nodiscard]] auto async(Gh&& gh, I num, Deps&&... deps) -> AsyncFuture<void>;
 
@@ -253,7 +253,7 @@ public:
     /// @param cb 完成回调。
     /// @param deps 前置依赖列表。
     /// @return AsyncFuture<void>。
-    /// @warning 有符号负数会按无符号转换规则转换为 `std::uint64_t`。
+    /// @warning 有符号负数会按无符号转换规则转换为 `iteration_t`。
     template <mutable_graph_holder Gh, std::integral I, callback C, async_future... Deps>
         requires capturable<C>
     [[nodiscard]] auto async(Gh&& gh, I num, C&& cb, Deps&&... deps) -> AsyncFuture<void>;
@@ -346,7 +346,7 @@ public:
     /// @param callback 完成回调，省略时使用默认空回调。
     /// @return 绑定当前 Executor 的 AsyncTask<void>。
     /// @note 本函数只创建任务，调用 start() 后才提交执行。
-    /// @warning 有符号负数会按无符号转换规则转换为 `std::uint64_t`。
+    /// @warning 有符号负数会按无符号转换规则转换为 `iteration_t`。
     template <mutable_graph_holder Gh, std::integral I, callback C = noop_callback>
         requires capturable<C>
     [[nodiscard]] auto defer_async(Gh&& gh, I num, C&& callback = C{}) -> AsyncTask<void>;
@@ -429,7 +429,7 @@ public:
     /// @note 本函数只创建任务，调用 start() 后才提交执行。
     /// @note 不创建 Gh 临时对象，不要求 Gh 可复制或可移动。
     /// @note 子图为空、拓扑停止或执行异常时，实际执行次数可能少于 num。
-    /// @warning 有符号负数会按无符号转换规则转换为 `std::uint64_t`。
+    /// @warning 有符号负数会按无符号转换规则转换为 `iteration_t`。
     template <mutable_graph_holder Gh, std::integral I, callback C = noop_callback>
         requires (std::same_as<Gh, std::decay_t<Gh>> && capturable<C> && std::constructible_from<Gh>)
     [[nodiscard]] auto defer_async_object(I num, C&& callback = C{}) -> AsyncTaskObject<void, Gh>;
@@ -479,7 +479,7 @@ public:
     /// @note 本函数只创建任务，调用 start() 后才提交执行。
     /// @note 不创建 Gh 临时对象，不要求 Gh 可复制或可移动。
     /// @note 子图为空、拓扑停止或执行异常时，实际执行次数可能少于 num。
-    /// @warning 有符号负数会按无符号转换规则转换为 `std::uint64_t`。
+    /// @warning 有符号负数会按无符号转换规则转换为 `iteration_t`。
     template <mutable_graph_holder Gh, typename Tuple, std::integral I, callback C = noop_callback>
         requires (std::same_as<Gh, std::decay_t<Gh>> && capturable<C> && tuple_constructible_from<Gh, Tuple&&>)
     [[nodiscard]] auto defer_async_object(Tuple&& args, I num, C&& callback = C{}) -> AsyncTaskObject<void, Gh>;
@@ -1050,15 +1050,13 @@ inline void Executor::silent_async(T&& task) {
 template <mutable_graph_holder Gh, callback C>
     requires capturable<C>
 inline void Executor::silent_async(Gh&& gh, C&& cb) {
-    silent_async(std::forward<Gh>(gh), 1ULL, std::forward<C>(cb));
+    silent_async(std::forward<Gh>(gh), iteration_t{1}, std::forward<C>(cb));
 }
 
 template <mutable_graph_holder Gh, std::integral I, callback C>
     requires capturable<C>
 inline void Executor::silent_async(Gh&& gh, I num, C&& cb) {
-    silent_async(std::forward<Gh>(gh), [count = static_cast<std::uint64_t>(num)](std::uint64_t iteration) noexcept {
-        return iteration >= count;
-    }, std::forward<C>(cb));
+    silent_async(std::forward<Gh>(gh), detail::module_iteration_limit{num}, std::forward<C>(cb));
 }
 
 template <mutable_graph_holder Gh, module_predicate P, callback C>
@@ -1103,13 +1101,13 @@ inline auto Executor::async(T&& task, Deps&&... deps) -> AsyncFuture<coro_result
 
 template <mutable_graph_holder Gh, async_future... Deps>
 inline auto Executor::async(Gh&& gh, Deps&&... deps) -> AsyncFuture<void> {
-    return async(std::forward<Gh>(gh), std::uint64_t{1}, noop_callback{}, std::forward<Deps>(deps)...);
+    return async(std::forward<Gh>(gh), iteration_t{1}, noop_callback{}, std::forward<Deps>(deps)...);
 }
 
 template <mutable_graph_holder Gh, callback C, async_future... Deps>
     requires capturable<C>
 inline auto Executor::async(Gh&& gh, C&& cb, Deps&&... deps) -> AsyncFuture<void> {
-    return async(std::forward<Gh>(gh), std::uint64_t{1}, std::forward<C>(cb), std::forward<Deps>(deps)...);
+    return async(std::forward<Gh>(gh), iteration_t{1}, std::forward<C>(cb), std::forward<Deps>(deps)...);
 }
 
 template <mutable_graph_holder Gh, std::integral I, async_future... Deps>
@@ -1120,9 +1118,7 @@ inline auto Executor::async(Gh&& gh, I num, Deps&&... deps) -> AsyncFuture<void>
 template <mutable_graph_holder Gh, std::integral I, callback C, async_future... Deps>
     requires capturable<C>
 inline auto Executor::async(Gh&& gh, I num, C&& cb, Deps&&... deps) -> AsyncFuture<void> {
-    return async(std::forward<Gh>(gh), [count = static_cast<std::uint64_t>(num)](std::uint64_t iteration) noexcept {
-        return iteration >= count;
-    }, std::forward<C>(cb), std::forward<Deps>(deps)...);
+    return async(std::forward<Gh>(gh), detail::module_iteration_limit{num}, std::forward<C>(cb), std::forward<Deps>(deps)...);
 }
 
 template <mutable_graph_holder Gh, module_predicate P, async_future... Deps>

@@ -73,7 +73,7 @@ static int run_example() {
 
     auto once = executor.defer_async_object<Batch>();
     auto counted = executor.defer_async_object<Batch>(3);
-    auto until = executor.defer_async_object<Batch>([](std::uint64_t iteration) { return iteration == 2; });
+    auto until = executor.defer_async_object<Batch>([](tfl::iteration_t iteration) { return iteration == 2; });
     int callbacks = 0;
     auto tuple_batch = executor.defer_async_object<Batch>(
         std::make_tuple(std::make_unique<int>(5)), 2, [&] { ++callbacks; });

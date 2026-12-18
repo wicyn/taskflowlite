@@ -15,7 +15,6 @@
 
 #include "../tools/run_program.hpp"
 #include <algorithm>
-#include <cstdint>
 #include <iostream>
 #include <utility>
 #include <vector>
@@ -294,23 +293,23 @@ static int run_example() {
         executor.wait_for_all();
 
         // 形式 4：执行指定次数。
-        executor.async(flow, std::uint64_t{2}, pre, ready).get();
+        executor.async(flow, tfl::iteration_t{2}, pre, ready).get();
         executor.wait_for_all();
 
         // 形式 5：执行指定次数，完成后调用一次 callback。
-        executor.async(flow, std::uint64_t{2}, callback, pre, ready).get();
+        executor.async(flow, tfl::iteration_t{2}, callback, pre, ready).get();
         executor.wait_for_all();
 
         // 形式 6：按谓词循环；返回 true 停止，返回 false 执行下一轮。
         executor.async(
-                    flow, [](std::uint64_t iteration) { return iteration == 2; }, pre, ready)
+                    flow, [](tfl::iteration_t iteration) { return iteration == 2; }, pre, ready)
             .get();
         executor.wait_for_all();
 
         // 形式 7：按谓词循环，全部完成后调用一次 callback。
         executor
             .async(
-                flow, [](std::uint64_t iteration) { return iteration == 2; }, callback, pre, ready)
+                flow, [](tfl::iteration_t iteration) { return iteration == 2; }, callback, pre, ready)
             .get();
         executor.wait_for_all();
 

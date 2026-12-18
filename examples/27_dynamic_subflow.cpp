@@ -19,7 +19,7 @@ static int run_example() {
         sf.cowait(); // 可选：在本 callable 内继续读取子图结果时使用
     }).name("dynamic");
     flow.emplace([&] { std::osyncstream(std::cout) << "Total: " << total.load() << "\n"; }).succeed(dynamic);
-    executor.async(flow, 3ULL).get();  // 每轮自动清空并重建动态子图
+    executor.async(flow, tfl::iteration_t{3}).get();  // 每轮自动清空并重建动态子图
     return total.load() == 126 ? 0 : 1;
 }
 

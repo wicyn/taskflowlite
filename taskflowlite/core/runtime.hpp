@@ -10,7 +10,6 @@
 #include <atomic>
 #include <cassert>
 #include <concepts>
-#include <cstdint>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -63,7 +62,7 @@ public:
     /// @param num 请求执行的循环次数.
     /// @param cb 全部循环结束后调用的无参回调.
     /// @note 新任务始终计入当前 Work 的 join_counter，默认继承当前 Work 的停止请求.
-    /// @warning 有符号负数会按无符号转换规则转换为 `std::uint64_t`。
+    /// @warning 有符号负数会按无符号转换规则转换为 `iteration_t`。
     template <bool InheritStop = true, mutable_graph_holder Gh, std::integral I, callback C = noop_callback>
         requires capturable<C>
     void silent_async(Gh&& gh, I num, C&& cb = C{});
@@ -149,7 +148,7 @@ public:
     /// @param deps 可选前驱任务；只有所有未完成依赖解除后当前任务才进入调度队列.
     /// @return 共享该任务完成状态和结果槽的 `AsyncFuture<void>`.
     /// @note 新任务建立独立 Topology，默认继承当前 Work 的停止请求.
-    /// @warning 有符号负数会按无符号转换规则转换为 `std::uint64_t`。
+    /// @warning 有符号负数会按无符号转换规则转换为 `iteration_t`。
     template <bool InheritStop = true, mutable_graph_holder Gh, std::integral I, async_future... Deps>
     [[nodiscard]] auto async(Gh&& gh, I num, Deps&&... deps) -> AsyncFuture<void>;
 
@@ -164,7 +163,7 @@ public:
     /// @param deps 可选前驱任务；只有所有未完成依赖解除后当前任务才进入调度队列.
     /// @return 共享该任务完成状态和结果槽的 `AsyncFuture<void>`.
     /// @note 新任务建立独立 Topology，默认继承当前 Work 的停止请求.
-    /// @warning 有符号负数会按无符号转换规则转换为 `std::uint64_t`。
+    /// @warning 有符号负数会按无符号转换规则转换为 `iteration_t`。
     template <bool InheritStop = true, mutable_graph_holder Gh, std::integral I, callback C, async_future... Deps>
         requires capturable<C>
     [[nodiscard]] auto async(Gh&& gh, I num, C&& cb, Deps&&... deps) -> AsyncFuture<void>;
@@ -429,15 +428,13 @@ inline AsyncFuture<R> Runtime::_launch_async(Work* work, ResultSlot<R>* result, 
 template <bool InheritStop, mutable_graph_holder Gh, callback C>
     requires capturable<C>
 inline void Runtime::silent_async(Gh&& gh, C&& cb) {
-    silent_async<InheritStop>(std::forward<Gh>(gh), 1ULL, std::forward<C>(cb));
+    silent_async<InheritStop>(std::forward<Gh>(gh), iteration_t{1}, std::forward<C>(cb));
 }
 
 template <bool InheritStop, mutable_graph_holder Gh, std::integral I, callback C>
     requires capturable<C>
 inline void Runtime::silent_async(Gh&& gh, I num, C&& cb) {
-    silent_async<InheritStop>(std::forward<Gh>(gh), [count = static_cast<std::uint64_t>(num)](std::uint64_t iteration) noexcept {
-        return iteration >= count;
-    }, std::forward<C>(cb));
+    silent_async<InheritStop>(std::forward<Gh>(gh), detail::module_iteration_limit{num}, std::forward<C>(cb));
 }
 
 template <bool InheritStop, mutable_graph_holder Gh, module_predicate P, callback C>
@@ -491,13 +488,13 @@ inline void Runtime::silent_async(T&& task) {
 
 template <bool InheritStop, mutable_graph_holder Gh, async_future... Deps>
 inline auto Runtime::async(Gh&& gh, Deps&&... deps) -> AsyncFuture<void> {
-    return async<InheritStop>(std::forward<Gh>(gh), 1ULL, noop_callback{}, std::forward<Deps>(deps)...);
+    return async<InheritStop>(std::forward<Gh>(gh), iteration_t{1}, noop_callback{}, std::forward<Deps>(deps)...);
 }
 
 template <bool InheritStop, mutable_graph_holder Gh, callback C, async_future... Deps>
     requires capturable<C>
 inline auto Runtime::async(Gh&& gh, C&& cb, Deps&&... deps) -> AsyncFuture<void> {
-    return async<InheritStop>(std::forward<Gh>(gh), 1ULL, std::forward<C>(cb), std::forward<Deps>(deps)...);
+    return async<InheritStop>(std::forward<Gh>(gh), iteration_t{1}, std::forward<C>(cb), std::forward<Deps>(deps)...);
 }
 
 template <bool InheritStop, mutable_graph_holder Gh, std::integral I, async_future... Deps>
@@ -508,9 +505,7 @@ inline auto Runtime::async(Gh&& gh, I num, Deps&&... deps) -> AsyncFuture<void> 
 template <bool InheritStop, mutable_graph_holder Gh, std::integral I, callback C, async_future... Deps>
     requires capturable<C>
 inline auto Runtime::async(Gh&& gh, I num, C&& cb, Deps&&... deps) -> AsyncFuture<void> {
-    return async<InheritStop>(std::forward<Gh>(gh), [count = static_cast<std::uint64_t>(num)](std::uint64_t iteration) noexcept {
-        return iteration >= count;
-    }, std::forward<C>(cb), std::forward<Deps>(deps)...);
+    return async<InheritStop>(std::forward<Gh>(gh), detail::module_iteration_limit{num}, std::forward<C>(cb), std::forward<Deps>(deps)...);
 }
 
 template <bool InheritStop, mutable_graph_holder Gh, module_predicate P, async_future... Deps>

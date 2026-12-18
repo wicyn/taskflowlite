@@ -98,11 +98,11 @@ TEST_CASE("Integration: nested module with repeat counts", "[integration][subflo
 
     // 中层: 重复叶子 3 次
     tfl::Flow mid_flow;
-    mid_flow.emplace(std::move(leaf_flow), std::uint64_t{3});
+    mid_flow.emplace(std::move(leaf_flow), tfl::iteration_t{3});
 
     // 外层: 重复中层 2 次
     tfl::Flow outer;
-    outer.emplace(std::move(mid_flow), std::uint64_t{2});
+    outer.emplace(std::move(mid_flow), tfl::iteration_t{2});
 
     env.executor.async(outer).wait();
 

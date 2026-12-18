@@ -10,7 +10,6 @@
 #include <array>
 #include <concepts>
 #include <cstddef>
-#include <cstdint>
 #include <functional>
 #include <initializer_list>
 #include <memory>
@@ -153,7 +152,7 @@ public:
     /// @throws ... 子图持有者存储构造失败时原样传播。
     /// @warning 左值子图必须存活到该模块节点完成最后一次执行。
     /// @pre 子图不得通过其他 Module 间接引用当前 Graph。
-    /// @warning 有符号负数会按无符号转换规则转换为 `std::uint64_t`。
+    /// @warning 有符号负数会按无符号转换规则转换为 `iteration_t`。
     /// @note 子图为空、拓扑停止或执行异常时，实际迭代次数可能少于 `num`。
     template <mutable_graph_holder Gh, std::integral I>
     Task emplace(Gh&& gh, I num);
@@ -309,7 +308,7 @@ public:
     /// @throws Exception 构造后的子图与当前构建器绑定同一个 Graph。
     /// @pre 子图不得通过其他 Module 间接引用当前 Graph。
     /// @warning 对象引用的有效期止于节点销毁；异步执行期间须自行同步状态访问。
-    /// @warning 有符号负数会按无符号转换规则转换为 `std::uint64_t`。
+    /// @warning 有符号负数会按无符号转换规则转换为 `iteration_t`。
     template <mutable_graph_holder Gh, std::integral I>
         requires (std::same_as<Gh, std::decay_t<Gh>> && std::constructible_from<Gh>)
     [[nodiscard]] TaskObject<Gh> emplace_object(I num);
@@ -359,7 +358,7 @@ public:
     /// @throws Exception 构造后的子图与当前构建器绑定同一个 Graph。
     /// @pre 子图不得通过其他 Module 间接引用当前 Graph。
     /// @warning 对象引用的有效期止于节点销毁；异步执行期间须自行同步状态访问。
-    /// @warning 有符号负数会按无符号转换规则转换为 `std::uint64_t`。
+    /// @warning 有符号负数会按无符号转换规则转换为 `iteration_t`。
     template <mutable_graph_holder Gh, typename Tuple, std::integral I>
         requires (std::same_as<Gh, std::decay_t<Gh>> && tuple_constructible_from<Gh, Tuple&&>)
     [[nodiscard]] TaskObject<Gh> emplace_object(Tuple&& args, I num);
@@ -571,14 +570,12 @@ inline Task FlowBuilder::emplace(T&& task) {
 
 template <mutable_graph_holder Gh>
 inline Task FlowBuilder::emplace(Gh&& gh) {
-    return emplace(std::forward<Gh>(gh), std::uint64_t{1});
+    return emplace(std::forward<Gh>(gh), iteration_t{1});
 }
 
 template <mutable_graph_holder Gh, std::integral I>
 inline Task FlowBuilder::emplace(Gh&& gh, I num) {
-    return emplace(std::forward<Gh>(gh), [count = static_cast<std::uint64_t>(num)](std::uint64_t iteration) noexcept {
-        return iteration >= count;
-    });
+    return emplace(std::forward<Gh>(gh), detail::module_iteration_limit{num});
 }
 
 template <mutable_graph_holder Gh, module_predicate P>
@@ -695,15 +692,13 @@ inline TaskObject<Gh> FlowBuilder::emplace_object(P&& pred) {
 template <mutable_graph_holder Gh, typename Tuple>
     requires (std::same_as<Gh, std::decay_t<Gh>> && tuple_constructible_from<Gh, Tuple&&>)
 inline TaskObject<Gh> FlowBuilder::emplace_object(Tuple&& args) {
-    return emplace_object<Gh>(std::forward<Tuple>(args), std::uint64_t{1});
+    return emplace_object<Gh>(std::forward<Tuple>(args), iteration_t{1});
 }
 
 template <mutable_graph_holder Gh, typename Tuple, std::integral I>
     requires (std::same_as<Gh, std::decay_t<Gh>> && tuple_constructible_from<Gh, Tuple&&>)
 inline TaskObject<Gh> FlowBuilder::emplace_object(Tuple&& args, I num) {
-    return emplace_object<Gh>(std::forward<Tuple>(args), [count = static_cast<std::uint64_t>(num)](std::uint64_t iteration) noexcept {
-        return iteration >= count;
-    });
+    return emplace_object<Gh>(std::forward<Tuple>(args), detail::module_iteration_limit{num});
 }
 
 template <mutable_graph_holder Gh, typename Tuple, module_predicate P>

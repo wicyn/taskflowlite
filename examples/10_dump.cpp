@@ -7,7 +7,6 @@
 #include "../tools/run_program.hpp"
 #include "../taskflowlite/taskflowlite.hpp"
 #include <iostream>
-#include <cstdint>
 
 static int run_example() {
 
@@ -171,7 +170,7 @@ static int run_example() {
     tfl::Flow pipeline_b;
     auto      b_init = pipeline_b.emplace([] {});
     b_init.name("init_B");
-    auto inner_etl = pipeline_b.emplace(std::move(etl_inner), std::uint64_t{2});
+    auto inner_etl = pipeline_b.emplace(std::move(etl_inner), tfl::iteration_t{2});
     inner_etl.name("ETL_inner");
     auto b_done = pipeline_b.emplace([] {});
     b_done.name("done_B");

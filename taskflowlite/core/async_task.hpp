@@ -11,7 +11,6 @@
 #include <atomic>
 #include <concepts>
 #include <cstddef>
-#include <cstdint>
 #include <functional>
 #include <memory>
 #include <ostream>
@@ -704,15 +703,13 @@ inline auto Executor::defer_async(T&& task) -> AsyncTask<coro_result_t<T>> {
 template <mutable_graph_holder Gh, callback C>
     requires capturable<C>
 inline auto Executor::defer_async(Gh&& gh, C&& callback) -> AsyncTask<void> {
-    return defer_async(std::forward<Gh>(gh), std::uint64_t{1}, std::forward<C>(callback));
+    return defer_async(std::forward<Gh>(gh), iteration_t{1}, std::forward<C>(callback));
 }
 
 template <mutable_graph_holder Gh, std::integral I, callback C>
     requires capturable<C>
 inline auto Executor::defer_async(Gh&& gh, I num, C&& callback) -> AsyncTask<void> {
-    return defer_async(std::forward<Gh>(gh), [count = static_cast<std::uint64_t>(num)](std::uint64_t iteration) noexcept {
-        return iteration >= count;
-    }, std::forward<C>(callback));
+    return defer_async(std::forward<Gh>(gh), detail::module_iteration_limit{num}, std::forward<C>(callback));
 }
 
 template <mutable_graph_holder Gh, module_predicate P, callback C>

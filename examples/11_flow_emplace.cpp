@@ -157,8 +157,8 @@ struct MyService {
 
 // 10. 子图谓词仿函数
 struct LoopCondition {
-    std::uint64_t max_loops;
-    bool operator()(std::uint64_t iteration) const noexcept { return iteration >= max_loops; }
+    tfl::iteration_t max_loops;
+    bool operator()(tfl::iteration_t iteration) const noexcept { return iteration >= max_loops; }
 };
 
 // ============================================================================
@@ -639,10 +639,10 @@ static int run_example() {
     auto once = flow.emplace(persistent_sub);
 
     // H3. 固定次数循环
-    auto counted = flow.emplace(persistent_sub, std::uint64_t{5});
+    auto counted = flow.emplace(persistent_sub, tfl::iteration_t{5});
 
     // H4. 谓词循环 — Lambda
-    auto repeated = flow.emplace(persistent_sub, [](std::uint64_t iteration) noexcept {
+    auto repeated = flow.emplace(persistent_sub, [](tfl::iteration_t iteration) noexcept {
         return iteration >= 3;
     });
 
@@ -654,7 +654,7 @@ static int run_example() {
     {
         tfl::Flow sub2;
         sub2.emplace([]{ std::osyncstream(std::cout) << "H6. module rvalue + count\n"; });
-        flow.emplace(std::move(sub2), std::uint64_t{2});
+        flow.emplace(std::move(sub2), tfl::iteration_t{2});
     }
 
     // H7. 子图右值 + 谓词
@@ -798,7 +798,7 @@ static int run_example() {
         tfl::Flow f;
         std::atomic<int> c{0};
         f.emplace(std::bind_front([](std::atomic<int>& c) { c.fetch_add(1); }, std::ref(c)));
-        exe.async(f, 5ULL).get();
+        exe.async(f, tfl::iteration_t{5}).get();
         exe.wait_for_all();
         std::osyncstream(std::cout) << "K3. run N=5, count=" << c.load() << "\n";
     }
@@ -808,7 +808,7 @@ static int run_example() {
         tfl::Flow f;
         std::atomic<int> c{0};
         f.emplace(std::bind_front([](std::atomic<int>& c) { c.fetch_add(1); }, std::ref(c)));
-        exe.async(f, 3ULL, []() noexcept {
+        exe.async(f, tfl::iteration_t{3}, []() noexcept {
                std::osyncstream(std::cout) << "K4. callback after 3 runs\n";
            }).get();
         exe.wait_for_all();
@@ -820,7 +820,7 @@ static int run_example() {
         tfl::Flow f;
         std::atomic<int> c{0};
         f.emplace(std::bind_front([](std::atomic<int>& c) { c.fetch_add(1); }, std::ref(c)));
-        exe.async(f, [](std::uint64_t iteration) noexcept {
+        exe.async(f, [](tfl::iteration_t iteration) noexcept {
             return iteration >= 4;
         }).get();
         exe.wait_for_all();
@@ -833,7 +833,7 @@ static int run_example() {
         std::atomic<int> c{0};
         f.emplace(std::bind_front([](std::atomic<int>& c) { c.fetch_add(1); }, std::ref(c)));
         exe.async(f,
-                  [](std::uint64_t iteration) noexcept { return iteration >= 2; },
+                  [](tfl::iteration_t iteration) noexcept { return iteration >= 2; },
                   []() noexcept { std::osyncstream(std::cout) << "K6. pred+callback done\n"; }
         ).get();
         exe.wait_for_all();
@@ -1005,7 +1005,7 @@ static int run_example() {
             }
         }
 
-        exe.async(dag, static_cast<uint64_t>(ITERATIONS)).get();
+        exe.async(dag, tfl::iteration_t{ITERATIONS}).get();
         exe.wait_for_all();
 
         int expected = LAYERS * PER_LAYER * ITERATIONS;

@@ -37,7 +37,7 @@ static int run_example() {
     });
 
     // 3. 将子图挂载到主图中，循环 2 次
-    auto module_task = main_flow.emplace(std::move(module), std::uint64_t{2}).name("Processor_Module");
+    auto module_task = main_flow.emplace(std::move(module), tfl::iteration_t{2}).name("Processor_Module");
 
     auto end = main_flow.emplace([&global_record] {
         std::osyncstream(std::cout) << "[Main] System Shutdown. Final Record: " << global_record << "\n";

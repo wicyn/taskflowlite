@@ -105,7 +105,7 @@ TEST_CASE("Executor: async(flow, N) fixed count", "[executor][async][repeat]") {
 
     flow.emplace([&] { count.fetch_add(1); });
 
-    env.executor.async(flow, 5ULL).wait();
+    env.executor.async(flow, tfl::iteration_t{5}).wait();
     env.executor.wait_for_all();
 
     REQUIRE(count.load() == 5);
@@ -136,7 +136,7 @@ TEST_CASE("Executor: async(flow, N, callback)", "[executor][async][repeat][callb
 
     flow.emplace([&] { count.fetch_add(1); });
 
-    env.executor.async(flow, 3ULL, [&]() noexcept { cb_count.fetch_add(1); })
+    env.executor.async(flow, tfl::iteration_t{3}, [&]() noexcept { cb_count.fetch_add(1); })
                 .wait();
 
     REQUIRE(count.load() == 3);
@@ -151,7 +151,7 @@ TEST_CASE("Executor: async(flow, predicate) predicate loop", "[executor][async][
 
     flow.emplace([&] { count.fetch_add(1); });
 
-    env.executor.async(flow, [](std::uint64_t iteration) noexcept {
+    env.executor.async(flow, [](tfl::iteration_t iteration) noexcept {
         return iteration >= 4;  // 执行 4 轮后停止
     }).wait();
 

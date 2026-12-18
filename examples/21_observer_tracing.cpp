@@ -165,7 +165,7 @@ static int run_example() {
     auto t_d = D.register_observer<TimingObserver>(nworkers);
 
             // 重复跑 50 次以累积统计样本
-    constexpr std::uint64_t RUNS = 50;
+    constexpr tfl::iteration_t RUNS = 50;
     executor.async(flow, RUNS).get();
 
             // ─────────────────────────────────────────────────────────

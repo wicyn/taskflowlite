@@ -9,7 +9,6 @@
 
 #include <concepts>
 #include <cstddef>
-#include <cstdint>
 #include <memory>
 #include <tuple>
 #include <type_traits>
@@ -17,6 +16,7 @@
 
 #include "async_task.hpp"
 #include "macros.hpp"
+#include "traits.hpp"
 
 namespace tfl {
 
@@ -232,15 +232,13 @@ inline auto Executor::defer_async_object(P&& pred, C&& callback) -> AsyncTaskObj
 template <mutable_graph_holder Gh, typename Tuple, callback C>
     requires (std::same_as<Gh, std::decay_t<Gh>> && capturable<C> && tuple_constructible_from<Gh, Tuple&&>)
 inline auto Executor::defer_async_object(Tuple&& args, C&& callback) -> AsyncTaskObject<void, Gh> {
-    return defer_async_object<Gh>(std::forward<Tuple>(args), std::uint64_t{1}, std::forward<C>(callback));
+    return defer_async_object<Gh>(std::forward<Tuple>(args), iteration_t{1}, std::forward<C>(callback));
 }
 
 template <mutable_graph_holder Gh, typename Tuple, std::integral I, callback C>
     requires (std::same_as<Gh, std::decay_t<Gh>> && capturable<C> && tuple_constructible_from<Gh, Tuple&&>)
 inline auto Executor::defer_async_object(Tuple&& args, I num, C&& callback) -> AsyncTaskObject<void, Gh> {
-    return defer_async_object<Gh>(std::forward<Tuple>(args), [count = static_cast<std::uint64_t>(num)](std::uint64_t iteration) noexcept {
-        return iteration >= count;
-    }, std::forward<C>(callback));
+    return defer_async_object<Gh>(std::forward<Tuple>(args), detail::module_iteration_limit{num}, std::forward<C>(callback));
 }
 
 template <mutable_graph_holder Gh, typename Tuple, module_predicate P, callback C>

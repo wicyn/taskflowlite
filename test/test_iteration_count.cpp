@@ -5,6 +5,7 @@
 #include "object_task_fixtures.hpp"
 #include <concepts>
 #include <cstdint>
+#include <limits>
 #include <tuple>
 
 using tfl_test::objects::Module;
@@ -13,7 +14,7 @@ namespace {
 
 enum LegacyCount { three = 3 };
 struct ConvertibleCount {
-    operator std::uint64_t() const { return 3; }
+    operator tfl::iteration_t() const { return 3; }
 };
 
 template <typename S, typename I, bool Accepted>
@@ -50,20 +51,27 @@ consteval bool count_overloads() {
     return true;
 }
 
+static_assert(std::same_as<tfl::iteration_t, std::uintmax_t>);
 static_assert(count_overloads<bool, true>());
 static_assert(count_overloads<std::uint8_t, true>());
 static_assert(count_overloads<int, true>());
 static_assert(count_overloads<int&, true>());
 static_assert(count_overloads<const int&, true>());
-static_assert(count_overloads<std::uint64_t, true>());
+static_assert(count_overloads<tfl::iteration_t, true>());
 static_assert(count_overloads<double, false>());
 static_assert(count_overloads<LegacyCount, false>());
 static_assert(count_overloads<ConvertibleCount, false>());
 
+// 直接检查最大次数的终止边界，避免实际调度海量迭代。
+constexpr auto max_iterations = (std::numeric_limits<tfl::iteration_t>::max)();
+constexpr tfl::detail::module_iteration_limit max_limit{max_iterations};
+static_assert(!max_limit(max_iterations - 1) && max_limit(max_iterations));
+static_assert(!tfl::detail::module_iteration_limit{-1}(max_iterations - 1));
+
 }  // namespace
 
 TEMPLATE_TEST_CASE("Module counts: snapshot integer values and reset on each execution",
-                   "[module][count]", bool, std::uint8_t, int, std::uint64_t) {
+                   "[module][count]", bool, std::uint8_t, int, tfl::iteration_t) {
     tfl_test::TestEnv env(1);
     tfl::Flow outer;
     auto num = static_cast<TestType>(GENERATE(0, 3));
@@ -103,7 +111,7 @@ TEMPLATE_TEST_CASE("Module counts: snapshot integer values and reset on each exe
 }
 
 TEMPLATE_TEST_CASE("Deferred counts: snapshot integer values before start",
-                   "[async_task][count]", bool, std::uint8_t, int, std::uint64_t) {
+                   "[async_task][count]", bool, std::uint8_t, int, tfl::iteration_t) {
     tfl_test::TestEnv env(1);
     auto num = static_cast<TestType>(GENERATE(0, 3));
     const int expected = static_cast<int>(num);
@@ -132,7 +140,7 @@ TEMPLATE_TEST_CASE("Deferred counts: snapshot integer values before start",
 }
 
 TEMPLATE_TEST_CASE("Coro counts: integer values select fork and silent fork overloads",
-                   "[coro][count]", bool, std::uint8_t, int, std::uint64_t) {
+                   "[coro][count]", bool, std::uint8_t, int, tfl::iteration_t) {
     tfl_test::TestEnv env(1);
     Module module;
     const auto num = static_cast<TestType>(GENERATE(0, 3));
@@ -154,16 +162,17 @@ TEMPLATE_TEST_CASE("Coro counts: integer values select fork and silent fork over
 TEST_CASE("Module predicates receive a fresh zero-based index on each submission", "[module][count]") {
     tfl::Executor executor(2);
     tfl::Flow inner, outer;
-    std::vector<std::uint64_t> observed;
+    std::vector<tfl::iteration_t> observed;
     int calls = 0;
     inner.emplace([&] { ++calls; });
-    outer.emplace(inner, [&](const std::uint64_t& i) {
+    outer.emplace(inner, [&](auto&& i) -> bool {
+        static_assert(std::same_as<decltype(i), const tfl::iteration_t&>);
         observed.push_back(i);
         return i == 2;
     });
     executor.async(outer, 2).get();
     REQUIRE(calls == 4);
-    REQUIRE(observed == std::vector<std::uint64_t>{0, 1, 2, 0, 1, 2});
+    REQUIRE(observed == std::vector<tfl::iteration_t>{0, 1, 2, 0, 1, 2});
     REQUIRE_THROWS_AS(inner.emplace(inner), tfl::Exception);
     REQUIRE_THROWS_AS(inner.emplace(std::move(inner), 1), tfl::Exception);
     REQUIRE(inner.size() == 1);

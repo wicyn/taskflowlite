@@ -19,7 +19,7 @@ static int run_example() {
         });
 
         std::osyncstream(std::cout) << "--- Running flow 3 times ---\n";
-        executor.async(flow, 3ULL).get();
+        executor.async(flow, tfl::iteration_t{3}).get();
         if (c != 3) return 1;
     }
 
@@ -34,7 +34,7 @@ static int run_example() {
         });
 
         std::osyncstream(std::cout) << "\n--- Running flow until state >= 30 ---\n";
-        executor.async(flow, [&state](std::uint64_t) noexcept {
+        executor.async(flow, [&state](tfl::iteration_t) noexcept {
             return state >= 30;
         }).get();
         if (state != 30) return 1;

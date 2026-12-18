@@ -248,13 +248,13 @@ int count = 0;
 tfl::Flow flow;
 (void)flow.emplace([&count] { ++count; });
 
-executor.async(flow, 5ULL).get();  // count == 5
-executor.async(flow, [](std::uint64_t iteration) noexcept {
+executor.async(flow, tfl::iteration_t{5}).get();  // count == 5
+executor.async(flow, [](tfl::iteration_t iteration) noexcept {
     return iteration == 5;
-}).get();                        // count == 10
+}).get();                                         // count == 10
 ```
 
-The index starts at zero on each submission. The stop predicate runs before each iteration and returns `true` to finish. A nullary `void()` callback reports graph completion.
+Repeat counts and iteration indices use `tfl::iteration_t`, an alias for `std::uintmax_t`. The index starts at zero on each submission. The stop predicate runs before each iteration and returns `true` to finish. A nullary `void()` callback reports graph completion.
 
 Use `executor.corun(flow)` or `executor.corun(left, right)` for synchronous completion. All graphs in an active batch, including their modules, must be disjoint. On a worker, it cooperatively advances tasks. See the [corun example](examples/36_corun.cpp).
 

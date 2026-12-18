@@ -248,13 +248,13 @@ int count = 0;
 tfl::Flow flow;
 (void)flow.emplace([&count] { ++count; });
 
-executor.async(flow, 5ULL).get();  // count == 5
-executor.async(flow, [](std::uint64_t iteration) noexcept {
+executor.async(flow, tfl::iteration_t{5}).get();  // count == 5
+executor.async(flow, [](tfl::iteration_t iteration) noexcept {
     return iteration == 5;
-}).get();                        // count == 10
+}).get();                                         // count == 10
 ```
 
-每次提交的索引从 0 开始。终止谓词在执行该轮之前调用，返回 `true` 时停止。无参 `void()` 回调用于图完成通知。
+执行次数和迭代索引使用 `tfl::iteration_t`（即 `std::uintmax_t`）。每次提交的索引从 0 开始。终止谓词在执行该轮之前调用，返回 `true` 时停止。无参 `void()` 回调用于图完成通知。
 
 只需同步执行并等待时，可使用 `executor.corun(flow)` 或 `executor.corun(left, right)`，同批图及其模块须互不重叠；在 Worker 内会协作推进任务。见 [corun 示例](examples/36_corun.cpp)。
 

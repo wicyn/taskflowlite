@@ -113,7 +113,7 @@ TEST_CASE("Observer: N executions before/after each called N times", "[observer]
     auto t = flow.emplace([] {});
     auto obs = t.register_observer<CountingObserver>();
 
-    env.executor.async(flow, static_cast<std::uint64_t>(N)).wait();
+    env.executor.async(flow, static_cast<tfl::iteration_t>(N)).wait();
     env.executor.wait_for_all();
 
     REQUIRE(obs->before.load() == N);
@@ -223,7 +223,7 @@ TEST_CASE("Observer: Module repeat triggers observer N times", "[observer][subfl
     auto obs = inner_task.register_observer<CountingObserver>();
 
     tfl::Flow outer;
-    outer.emplace(std::move(inner), static_cast<std::uint64_t>(kRepeats));
+    outer.emplace(std::move(inner), static_cast<tfl::iteration_t>(kRepeats));
 
     env.executor.async(outer).wait();
 

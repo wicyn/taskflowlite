@@ -34,7 +34,7 @@ static int run_example() {
             }).name("Step_" + std::to_string(i));
         }
 
-        auto task = executor.defer_async(flow, 100ULL);
+        auto task = executor.defer_async(flow, tfl::iteration_t{100});
         task.start();
 
         // 等一小会然后取消
@@ -115,7 +115,7 @@ static int run_example() {
             loop_count.fetch_add(1, std::memory_order_relaxed);
         }).name("LoopBody");
 
-        auto pred = [&loop_count, max_loops](std::uint64_t) noexcept {
+        auto pred = [&loop_count, max_loops](tfl::iteration_t) noexcept {
             return loop_count.load(std::memory_order_relaxed) >= max_loops;
         };
 

@@ -79,7 +79,7 @@ export function extractApi() {
       if (macro && text.startsWith('#define TFL_')) return
       const free = text.match(/^constexpr [\w: *]+ (to_string(?:_view)?)\((\w+)/)
       const lifetime = text.match(/^(?:\[\[nodiscard\]\] )?TFL_FORCE_INLINE (?:T\*|void) (create|destroy)\(/)
-      const alias = text.match(/^using (DefaultMemoryPool|\w+_return_t|coro_result_t) = /)
+      const alias = text.match(/^using (DefaultMemoryPool|\w+_return_t|coro_result_t|iteration_t) = /)
       const helper = text.match(/^constexpr std::int32_t (EnumMax)\(/)
       const global = text.match(/^inline (?:constexpr Version |DefaultMemoryPool )(version|default_memory_pool)\b/)
       if (!concept && !macro && !free && !lifetime && !alias && !helper && !global) return

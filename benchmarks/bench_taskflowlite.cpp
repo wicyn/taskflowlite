@@ -199,7 +199,7 @@ static void test_10() {
         if (count < kLoopIter - 1) { ++count; jmp.select(0); }
     });
     init.precede(process); process.precede(retry); retry.precede(process);
-    { Timer t("test_10 [jump retry  | 1 thread  |  1M iter ]"); executor.async(flow, 1ULL).get(); }
+    { Timer t("test_10 [jump retry  | 1 thread  |  1M iter ]"); executor.async(flow, tfl::iteration_t{1}).get(); }
     verify(kLoopIter);
 }
 
@@ -222,7 +222,7 @@ static void test_11() {
     init.precede(branch_a, branch_b, branch_c);
     branch_a.precede(mj); branch_b.precede(mj); branch_c.precede(mj);
     mj.precede(branch_a, branch_b, branch_c);
-    { Timer t("test_11 [multi-jump  | 4 threads | 200k iter]"); executor.async(flow, 1ULL).get(); }
+    { Timer t("test_11 [multi-jump  | 4 threads | 200k iter]"); executor.async(flow, tfl::iteration_t{1}).get(); }
     verify(kIter * 3);
 }
 
@@ -255,7 +255,7 @@ static void test_13() {
     auto sf_c = inner.emplace([] { add_one(); }); auto sf_d = inner.emplace([] { add_one(); });
     sf_a.precede(sf_b, sf_c); sf_b.precede(sf_d); sf_c.precede(sf_d);
     flow.emplace(std::move(inner), kInnerRuns);
-    { Timer t("test_13 [subflow loop| 2 threads | 500k iter]"); executor.async(flow, 1ULL).get(); }
+    { Timer t("test_13 [subflow loop| 2 threads | 500k iter]"); executor.async(flow, tfl::iteration_t{1}).get(); }
     verify(4 * kInnerRuns);
 }
 

@@ -372,7 +372,7 @@ public:
     /// @param num 执行次数；0 表示不运行子图。
     /// @param cb 整个 Module 完成后的回调。
     /// @return SilentForkOperation。
-    /// @warning 有符号负数会按无符号转换规则转换为 `std::uint64_t`。
+    /// @warning 有符号负数会按无符号转换规则转换为 `iteration_t`。
     template <bool InheritStop = true, mutable_graph_holder Gh, std::integral I, callback C = noop_callback>
         requires capturable<C>
     [[nodiscard]] SilentForkOperation silent_fork(Gh&& gh, I num, C&& cb = C{});
@@ -464,7 +464,7 @@ public:
     /// @param num 循环次数；0 表示不执行子图。
     /// @param deps 可选前置依赖。
     /// @return ForkOperation，co_await 后得到 AsyncFuture<void>。
-    /// @warning 有符号负数会按无符号转换规则转换为 `std::uint64_t`。
+    /// @warning 有符号负数会按无符号转换规则转换为 `iteration_t`。
     template <bool InheritStop = true, mutable_graph_holder Gh, std::integral I, async_future... Deps>
     [[nodiscard]] auto fork(Gh&& gh, I num, Deps&&... deps) -> ForkOperation<void, std::decay_t<Deps>...>;
 
@@ -478,7 +478,7 @@ public:
     /// @param cb 全部轮次结束后调用的回调。
     /// @param deps 可选前置依赖。
     /// @return ForkOperation，co_await 后得到 AsyncFuture<void>。
-    /// @warning 有符号负数会按无符号转换规则转换为 `std::uint64_t`。
+    /// @warning 有符号负数会按无符号转换规则转换为 `iteration_t`。
     template <bool InheritStop = true, mutable_graph_holder Gh, std::integral I, callback C, async_future... Deps>
         requires capturable<C>
     [[nodiscard]] auto fork(Gh&& gh, I num, C&& cb, Deps&&... deps) -> ForkOperation<void, std::decay_t<Deps>...>;
@@ -1006,15 +1006,13 @@ inline Coro::SilentForkOperation Coro::silent_fork(T&& task) {
 template <bool InheritStop, mutable_graph_holder Gh, callback C>
     requires capturable<C>
 inline Coro::SilentForkOperation Coro::silent_fork(Gh&& gh, C&& cb) {
-    return silent_fork<InheritStop>(std::forward<Gh>(gh), std::uint64_t{1}, std::forward<C>(cb));
+    return silent_fork<InheritStop>(std::forward<Gh>(gh), iteration_t{1}, std::forward<C>(cb));
 }
 
 template <bool InheritStop, mutable_graph_holder Gh, std::integral I, callback C>
     requires capturable<C>
 inline Coro::SilentForkOperation Coro::silent_fork(Gh&& gh, I num, C&& cb) {
-    return silent_fork<InheritStop>(std::forward<Gh>(gh), [count = static_cast<std::uint64_t>(num)](std::uint64_t iteration) noexcept {
-        return iteration >= count;
-    }, std::forward<C>(cb));
+    return silent_fork<InheritStop>(std::forward<Gh>(gh), detail::module_iteration_limit{num}, std::forward<C>(cb));
 }
 
 template <bool InheritStop, mutable_graph_holder Gh, module_predicate P, callback C>
@@ -1082,13 +1080,13 @@ inline auto Coro::fork(T&& task, Deps&&... deps) -> ForkOperation<coro_result_t<
 
 template <bool InheritStop, mutable_graph_holder Gh, async_future... Deps>
 inline auto Coro::fork(Gh&& gh, Deps&&... deps) -> ForkOperation<void, std::decay_t<Deps>...> {
-    return fork<InheritStop>(std::forward<Gh>(gh), std::uint64_t{1}, noop_callback{}, std::forward<Deps>(deps)...);
+    return fork<InheritStop>(std::forward<Gh>(gh), iteration_t{1}, noop_callback{}, std::forward<Deps>(deps)...);
 }
 
 template <bool InheritStop, mutable_graph_holder Gh, callback C, async_future... Deps>
     requires capturable<C>
 inline auto Coro::fork(Gh&& gh, C&& cb, Deps&&... deps) -> ForkOperation<void, std::decay_t<Deps>...> {
-    return fork<InheritStop>(std::forward<Gh>(gh), std::uint64_t{1}, std::forward<C>(cb), std::forward<Deps>(deps)...);
+    return fork<InheritStop>(std::forward<Gh>(gh), iteration_t{1}, std::forward<C>(cb), std::forward<Deps>(deps)...);
 }
 
 template <bool InheritStop, mutable_graph_holder Gh, std::integral I, async_future... Deps>
@@ -1099,9 +1097,7 @@ inline auto Coro::fork(Gh&& gh, I num, Deps&&... deps) -> ForkOperation<void, st
 template <bool InheritStop, mutable_graph_holder Gh, std::integral I, callback C, async_future... Deps>
     requires capturable<C>
 inline auto Coro::fork(Gh&& gh, I num, C&& cb, Deps&&... deps) -> ForkOperation<void, std::decay_t<Deps>...> {
-    return fork<InheritStop>(std::forward<Gh>(gh), [count = static_cast<std::uint64_t>(num)](std::uint64_t iteration) noexcept {
-        return iteration >= count;
-    }, std::forward<C>(cb), std::forward<Deps>(deps)...);
+    return fork<InheritStop>(std::forward<Gh>(gh), detail::module_iteration_limit{num}, std::forward<C>(cb), std::forward<Deps>(deps)...);
 }
 
 template <bool InheritStop, mutable_graph_holder Gh, module_predicate P, async_future... Deps>

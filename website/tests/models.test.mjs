@@ -108,6 +108,7 @@ test('generated API references match source locations and retain multiline const
   assert.equal(api.size, entries.length)
   assert.match(api.get('CoroOperation').signature, /op\.await_resume\(\);/)
   assert.match(api.get('graph_holder').signature, /cgh\.graph\(\)/)
+  assert.match(api.get('iteration_t').signature, /using iteration_t = std::uintmax_t;/)
   for (const name of ['create', 'destroy', 'Executor', 'TFL_ENABLE_EXCEPTIONS']) assert.ok(api.has(name))
   for (const entry of entries) {
     const lines = readFileSync(`../${entry.path}`, 'utf8').split('\n')
