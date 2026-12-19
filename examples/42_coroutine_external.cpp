@@ -1,27 +1,24 @@
-/// @brief External completion tokens and cancellation of a suspended coroutine.
+/// @brief Yielding to the executor, waiting for an external token and observing stop.
 #include "../tools/run_program.hpp"
 #include <taskflowlite/taskflowlite.hpp>
 #include <future>
 #include <iostream>
-
-// Registration publishes one token to the external completion source.
-// A real I/O adapter must also synchronize cancellation and callback lifetime.
-struct Completion {
-    std::promise<tfl::CoroToken>& registered;
-    bool await_ready() const noexcept { return false; }
-    bool await_suspend(tfl::CoroToken token) {
-        registered.set_value(std::move(token));
-        return true;
-    }
-    void await_resume() const noexcept {}
-};
+#include <utility>
 
 static int run_example() {
     std::promise<tfl::CoroToken> registered;
     auto notification = registered.get_future();
     tfl::Executor executor(1);
     auto task = executor.async([&](tfl::Coro& coro) -> tfl::CoroTask<bool> {
-        co_await Completion{registered};
+        // The executor automatically reschedules this coroutine after yield.
+        co_await coro.yield();
+
+        // Publish this wait's token to the external completion source.
+        // A real I/O adapter must also synchronize cancellation and callback lifetime.
+        co_await coro.suspend([&registered](tfl::CoroToken token) {
+            registered.set_value(std::move(token));
+            return true;
+        });
         co_return coro.stop_requested();
     });
     auto token = notification.get();

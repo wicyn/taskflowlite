@@ -84,6 +84,8 @@ int main(int argc, char** argv) {
     if (deferred.start().get() != 7) return 5;
     auto coroutine = executor.async([&](tfl::Coro& coro) -> tfl::CoroTask<int> {
         co_await coro.run(graph, tfl::Flow{});
+        co_await coro.yield();
+        co_await coro.suspend([](tfl::CoroToken token) noexcept { return token.resume(); });
         const int base = co_await coro.call([](tfl::Coro&) -> tfl::CoroTask<int> { co_return 20; });
         auto child = co_await coro.fork([] { return 22; });
         co_await coro.join();

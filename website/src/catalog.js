@@ -45,5 +45,5 @@ export const examples = [
   [4,2,'回调内错误','Observer errors','保存回调错误，在任务完成后读取。','Store callback failures and inspect them after completion.'],
   [5,0,'协程与 call','Coroutine calls','执行协程节点、顺序子协程和多图等待。','Use coroutine nodes, child calls and graph waits.'],
   [5,1,'fork 与 join','Fork and join','派发带依赖的子任务，汇合后再取值。','Dispatch dependent children and read results after joining.'],
-  [5,2,'外部恢复','External resumption','观察令牌恢复、停止与失效。','Observe resumption, stop and token expiry.'],
+  [5,2,'外部恢复','External resumption','用 yield 主动让出，再用 suspend 等待外部令牌通知并检查停止状态。','Yield to the executor, then use suspend to wait for a token notification and check cancellation.'],
 ]

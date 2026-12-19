@@ -89,7 +89,7 @@ flowchart TD
 | 即时异步 | `Executor::async`、`silent_async` |
 | 延迟启动 | `Executor::defer_async` + `AsyncTask::start` |
 | 异步依赖 | `AsyncFuture` / `AsyncTask` 作为动态前置依赖 |
-| 协程 | `Coro` / `CoroTask<R>` / `CoroToken`，`call` / `fork` / `join` |
+| 协程 | `Coro` / `CoroTask<R>` / `CoroToken`，`call` / `fork` / `join` / `yield` / `suspend` |
 | 动态执行 | `Runtime` |
 | 动态子图 | `SubFlow` |
 | 局部分组 | `TaskGroup` |
@@ -3345,7 +3345,7 @@ int main() {
 | 39 | Observer 内部错误处理 |
 | 40 | Coroutine / call |
 | 41 | Coroutine fork / join |
-| 42 | External completion / CoroToken / stop |
+| 42 | Coroutine yield / suspend / CoroToken / stop |
 
 ### 推荐顺序
 
@@ -3842,6 +3842,8 @@ taskflowlite/core/system_allocator.hpp
 | `co_await coro.silent_fork(callable)` | 新的子 Work、子 Topology | 子 Work 已提交；不返回 Future | 框架异常锚点；不提供结果句柄 |
 | `co_await coro.run(left, right)` | 本批图共用独立锚点 | 所有指定图已完成 | 在恢复点重抛本批异常 |
 | `co_await coro.join()` | 不创建新 Work | 已挂接到本父 Work 的子工作全部完成 | 不消费结果，也不自动调用子 Future 的 `get()` |
+| `co_await coro.yield()` | 当前协程 Work | Executor 已重新调度当前 Work | `void` |
+| `co_await coro.suspend(fn)` | 当前协程 Work | 注册函数返回 `false`，或已收到本次等待的恢复通知 | `void`，注册异常在等待处传播 |
 | `co_await external_operation` | 当前协程 Work | 外部操作按 Token 协议完成并恢复当前协程 | 自定义 `await_resume()` 的结果或异常 |
 
 ```mermaid
@@ -3851,9 +3853,11 @@ flowchart TD
     P --> F[fork: new child Work + AsyncFuture]
     P --> G[run: wait for disjoint graphs]
     P --> J[join: wait child completion]
-    P --> X[external operation]
+    P -->|yield| E[Executor dispatch]
+    P --> X[suspend or external operation]
     X --> T[CoroToken: resume request]
-    T --> E[Executor dispatch]
+    T -->|after handoff| E
+    T -->|during registration| R[Continue on current Worker]
 ```
 
 `CoroTask<R>` 是框架管理的协程返回类型；不是 `std::future`，**没有公开 `get()` 或直接 `operator co_await`**。同 Work 子协程必须经 `coro.call()` 进入，不应直接 `co_await` 一个由用户创建的 `CoroTask`。
@@ -3967,7 +3971,15 @@ co_await coro.join();  // local 的寿命到这里才安全
 
 `consume()` 与 `local` 只代表用户业务函数/变量，此片段是生命周期模式示意。`join` 之后仍应通过各 Future 的 `get()` 明确读取所需结果并观察异常。
 
-## 58.6 外部 `CoroOperation` 的确切接口
+## 58.6 主动让出执行权与等待外部通知
+
+长时间计算时，可以在两个批次之间使用 `co_await coro.yield()`。Executor 会重新调度当前协程，无需保存令牌或手动通知。当前 Worker 可能立即恢复该协程。不要依赖 `yield()` 切换线程、保证公平性或等待指定任务完成。
+
+等待外部事件时，使用 `co_await coro.suspend(fn)`。操作按值保存注册函数 `fn`，在等待时向它传入本次的 `CoroToken`，完整示例见 58.9。注册函数必须返回 `bool`，遵守下表中 `await_suspend(token)` 的约定。整个等待表达式的结果为 `void`。
+
+### 自定义外部操作 `CoroOperation`
+
+需要在注册前检查就绪状态或在恢复时取得结果，可以实现以下接口。
 
 ```cpp
 struct Completion {
@@ -4009,9 +4021,9 @@ sequenceDiagram
 
 实际顺序为 `CoroAwaiter::await_suspend(handle)` 先 `_prepare_suspend(handle)`，再调用 `m_op.await_suspend(token)`。返回 `false` 或抛异常则执行 `_cancel_suspend()`；返回 `true` 则进入 `_commit_suspend()`。因此**注册阶段与外部完成通知允许并发发生**：
 
-- 通知先到：`Coro::resume()` 记录提前到达，不会在原 Worker 尚未完成交接时递归执行协程；`_commit_suspend()` 检测通知并让当前协程直接继续。
-- 交接先完成：`_commit_suspend()` 设置本次 Invoker 的返回标志，之后外部 `resume()` 通过 Executor 重新调度 Work。旧 Invoker 只按自身局部标志退出，不继续访问可能已被其他 Worker 销毁的帧。
-- 重复通知：`resume()` 以原子状态位仲裁，未处于有效的等待状态时返回 `false`，不能把重复通知理解为允许外部回调无限存活。
+- 如果 `token.resume()` 先到，框架记录提前通知。`_commit_suspend()` 检测到通知后让当前协程直接继续，避免在注册期间递归执行协程。
+- 如果 `_commit_suspend()` 先完成交接，之后的 `token.resume()` 会通过 Executor 重新调度 Work。旧 Invoker 只按自身局部标志退出，避免访问可能已被其他 Worker 销毁的帧。
+- 同一次等待只接受一次恢复请求。没有有效的等待时，`token.resume()` 返回 `false`。回调仍须在适当时机注销。
 
 这些交接的关键在于 **`Coro` 中原子状态负责唯一恢复请求，本次 Invoker 的局部返回标志负责退出旧执行栈**；仅靠一个独立 `bool` 不足以解决跨线程并发通知的所有次序问题。
 
@@ -4031,23 +4043,18 @@ sequenceDiagram
 #include <taskflowlite/taskflowlite.hpp>
 #include <future>
 #include <iostream>
-
-struct Completion {
-    std::promise<tfl::CoroToken>& registered;
-    bool await_ready() const noexcept { return false; }
-    bool await_suspend(tfl::CoroToken token) {
-        registered.set_value(std::move(token));
-        return true;
-    }
-    void await_resume() const noexcept {}
-};
+#include <utility>
 
 int main() {
     std::promise<tfl::CoroToken> registered;
     auto notification = registered.get_future();
     tfl::Executor executor(1);
     auto task = executor.async([&](tfl::Coro& coro) -> tfl::CoroTask<bool> {
-        co_await Completion{registered};
+        co_await coro.yield();  // 由 Executor 自动调度恢复
+        co_await coro.suspend([&registered](tfl::CoroToken token) {
+            registered.set_value(std::move(token));
+            return true;       // 等待外部通知
+        });
         co_return coro.stop_requested();
     });
 
@@ -4094,7 +4101,7 @@ flowchart LR
 | `auto f = co_await coro.fork(...); f.get();` | `fork` 只保证提交；先 `co_await coro.join()`，再 `get()` |
 | 忘记 `co_await` ForkOperation | 操作尚未提交，析构处理未启动子 Work |
 | 只调用 `request_stop()` 等待外部 I/O | 停止不代表完成/恢复，操作适配器必须通知有效 Token |
-| 在外部线程调用标准 `coroutine_handle.resume()` | 绕过调度和唯一恢复权；只能使用 `CoroToken::resume()` |
+| 在外部线程调用 `coro.resume()` 或 `coroutine_handle.resume()` | 外部完成方只使用注册时收到的 `CoroToken`，通过 `token.resume()` 请求恢复 |
 | 认为 `weak_ptr` 自动解决并发销毁 | 弱控制块不拥有 Coro；同步注销/完成外部回调 |
 | `co_await coro.fork(callable, deferred)` | 先启动 deferred，再直接传入；需要结果时按值捕获句柄 |
 | 保存 `coro.worker()` 跨 `co_await` | 恢复线程可能改变，应在每次执行段重新获取 Worker |

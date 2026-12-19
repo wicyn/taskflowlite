@@ -37,6 +37,7 @@ namespace tfl {
 ///
 /// run() 通过独立 AnchorWork 直接执行一个或多个 Graph，只等待本次执行并重抛锚点异常；
 /// join() 等待当前 Work 已派生的子 Work，并重抛当前 Work 已归档的异常；
+/// yield() 让出当前 Worker，由 Executor 重新调度；suspend(fn) 等待外部 Token 通知。
 /// silent_fork() 不返回结果句柄，fork() 在 await_resume() 中返回 AsyncFuture<R>。
 /// 两种 fork 的模板参数 InheritStop 默认为 true，设为 false 时，子任务只观察自身的停止请求。
 /// 两种 fork 都支持 Basic、Runtime、SubFlow、Coroutine callable 及 Graph/Module。
@@ -50,11 +51,13 @@ namespace tfl {
 /// @note 派生 Work 计入当前 Work 的 join_counter，父 Coroutine 可通过 co_await join() 等待。
 /// 每次 resume() 前，Invoker 绑定本次执行的 cache 和局部完成标志，默认未完成。
 /// 只有根 CoroTask 的 FinalAwaiter 设置完成标志；子协程对称转移及挂起交接均不修改它。
-/// run()、fork()、join() 和外部等待都在 await_suspend() 内交接；交接后旧 Invoker
+/// run()、fork()、join()、yield() 和外部等待都在 await_suspend() 内交接；交接后旧 Invoker
 /// 只读自己的局部完成标志并退出，不再访问 Coro 或 Coroutine frame。
 /// @warning 每轮执行首次绑定 Work 与 Executor；跨 Worker 恢复只更新 Worker。
 /// @warning Coro 必须比所有属于它的 Frame 存活更久。
 class Coro final : public Context {
+    friend class CoroToken;
+
     template <typename>
     friend class CoroAwaiter;
 
@@ -95,6 +98,49 @@ class Coro final : public Context {
 public:
     /// @brief 销毁已完成收尾或从未启动的 Coroutine 上下文。
     ~Coro() noexcept = default;
+
+    /// @brief 保存当前帧并让 Executor 重新调度该 Work，无需外部恢复通知。
+    class [[nodiscard("YieldOperation must be co_awaited")]] YieldOperation final
+        : public std::suspend_always, public Immovable<YieldOperation> {
+        friend class Coro;
+
+        template <typename>
+        friend class CoroTask;
+
+    public:
+        /// @brief 保存恢复句柄并将当前 Work 重新提交到共享调度栈。
+        /// @param handle 当前 Coroutine handle。
+        void await_suspend(std::coroutine_handle<> handle) noexcept;
+
+    private:
+        explicit YieldOperation(Coro& coro) noexcept;
+
+        Coro& m_coro;
+    };
+
+    /// @brief 通过 CoroAwaiter 登记一次外部等待，注册函数按值保存在操作对象内。
+    template <typename F>
+    class [[nodiscard("SuspendOperation must be co_awaited")]] SuspendOperation final
+        : public std::suspend_always, public Immovable<SuspendOperation<F>> {
+        friend class Coro;
+
+        template <typename>
+        friend class CoroTask;
+
+    public:
+        /// @brief 在框架登记恢复点之后，将本次等待的 Token 交给注册函数。
+        /// @param token 本次等待的外部恢复令牌。
+        /// @return 注册成功时返回 true，无须等待时返回 false。
+        [[nodiscard]] bool await_suspend(CoroToken&& token);
+
+    private:
+        /// @brief 按值保存注册函数，延迟到 await_suspend 时调用。
+        template <typename T>
+        explicit SuspendOperation(Coro& coro, T&& fn) noexcept(std::is_nothrow_constructible_v<F, T&&>);
+
+        Coro& m_coro;
+        F m_register;
+    };
 
     /// @brief 协作等待当前 Coroutine Work 派生的全部子 Work 完成。
     ///
@@ -526,6 +572,20 @@ public:
     /// @return 关联当前 Coro 的 JoinOperation；不会消费任何 Future。
     [[nodiscard]] JoinOperation join() noexcept;
 
+    /// @brief 主动让出当前 Worker，允许其他就绪任务运行。
+    /// @note 不分配 Token，不保证切换线程或其他任务一定先执行。
+    [[nodiscard]] YieldOperation yield() noexcept;
+
+    /// @brief 挂起当前协程，等待外部完成通知；等待结果为 void。
+    /// @param fn 接收 CoroToken 并返回 bool 的注册函数，仅在 co_await 时调用。
+    /// @note 返回 true 时必须通知一次 token.resume()，允许在注册期间同步通知。
+    /// @warning 返回 false 或抛异常时不得已发出通知，也不得遗留有效回调。
+    ///          停止请求不会自动唤醒等待中的协程。
+    template <typename F>
+        requires (capturable<F> && std::same_as<std::invoke_result_t<std::decay_t<F>&, CoroToken&&>, bool>)
+    [[nodiscard]] auto suspend(F&& fn) noexcept(std::is_nothrow_constructible_v<std::decay_t<F>, F&&>) -> SuspendOperation<std::decay_t<F>>;
+
+private:
     /// @brief 尝试为当前已登记的外部挂起点提交一次恢复通知。
     ///
     /// 原子清除 SUSPENDED 位；Awaiter 已交接时调度 Work，否则只记录提前通知，
@@ -533,11 +593,10 @@ public:
     ///
     /// @return 本次通知是否被接受。
     /// @pre Token 属于当前等待，且调用期间 Coro 仍然存活。
-    [[nodiscard]] bool resume() noexcept;
+    [[nodiscard]] bool _resume() noexcept;
 
-private:
     /// @brief 获取内部原子状态，仅用于状态协议校验。
-    [[nodiscard]] State::type state() const noexcept;
+    [[nodiscard]] State::type _state() const noexcept;
 
     /// @brief 首次启动根 Coroutine。
     ///
@@ -605,7 +664,7 @@ inline bool Coro::RunOperation<Ghs...>::await_suspend(std::coroutine_handle<> ha
     TFL_ASSERT(handle);
     TFL_ASSERT(!m_coro.m_resume);
     TFL_ASSERT(m_coro.m_cache && !*m_coro.m_cache);
-    TFL_ASSERT(m_coro.state() == State::RUNNING);
+    TFL_ASSERT(m_coro._state() == State::RUNNING);
     TFL_ASSERT(m_anchor.m_join_counter.load(std::memory_order_relaxed) == 0);
 
     auto& exe = m_coro.executor();
@@ -722,7 +781,7 @@ inline auto Coro::call(T&& task) noexcept(std::is_nothrow_constructible_v<std::d
 inline bool Coro::JoinOperation::await_suspend(std::coroutine_handle<> handle) noexcept {
     TFL_ASSERT(handle);
     TFL_ASSERT(!m_coro.m_resume);
-    TFL_ASSERT(m_coro.state() == State::RUNNING);
+    TFL_ASSERT(m_coro._state() == State::RUNNING);
 
     auto& counter = m_coro.work().m_join_counter;
     m_coro.m_resume = handle;
@@ -751,7 +810,55 @@ inline Coro::JoinOperation Coro::join() noexcept {
     return JoinOperation{*this};
 }
 
-inline bool Coro::resume() noexcept {
+// ============================================================================
+// Coro::YieldOperation
+// ============================================================================
+
+inline Coro::YieldOperation::YieldOperation(Coro& coro) noexcept
+    : m_coro{coro} {}
+
+inline void Coro::YieldOperation::await_suspend(std::coroutine_handle<> handle) noexcept {
+    TFL_ASSERT(handle);
+    TFL_ASSERT(!m_coro.m_resume);
+    TFL_ASSERT(m_coro.m_cache && !*m_coro.m_cache);
+    TFL_ASSERT(m_coro._state() == State::RUNNING);
+
+    // 直接发布到共享栈，保留基准 join slot，留空 cache 以返回调度循环。
+    // 发布后其他 Worker 可能立即恢复并销毁当前帧。
+    m_coro.m_resume = handle;
+    m_coro.executor()._schedule(std::addressof(m_coro.work()));
+}
+
+inline Coro::YieldOperation Coro::yield() noexcept {
+    return YieldOperation{*this};
+}
+
+// ============================================================================
+// Coro::SuspendOperation
+// ============================================================================
+
+template <typename F>
+template <typename T>
+inline Coro::SuspendOperation<F>::SuspendOperation(Coro& coro, T&& fn) noexcept(std::is_nothrow_constructible_v<F, T&&>)
+    : m_coro{coro}
+    , m_register(std::forward<T>(fn)) {}
+
+template <typename F>
+inline bool Coro::SuspendOperation<F>::await_suspend(CoroToken&& token) {
+    return std::invoke(m_register, std::move(token));
+}
+
+template <typename F>
+    requires (capturable<F> && std::same_as<std::invoke_result_t<std::decay_t<F>&, CoroToken&&>, bool>)
+inline auto Coro::suspend(F&& fn) noexcept(std::is_nothrow_constructible_v<std::decay_t<F>, F&&>) -> SuspendOperation<std::decay_t<F>> {
+    return SuspendOperation<std::decay_t<F>>{*this, std::forward<F>(fn)};
+}
+
+// ============================================================================
+// Coro：挂起与恢复
+// ============================================================================
+
+inline bool Coro::_resume() noexcept {
     const State::type previous = m_state.fetch_and(~State::SUSPENDED, std::memory_order_acq_rel);
 
     if (!(previous & State::SUSPENDED)) {
@@ -766,14 +873,14 @@ inline bool Coro::resume() noexcept {
     return true;
 }
 
-inline Coro::State::type Coro::state() const noexcept {
+inline Coro::State::type Coro::_state() const noexcept {
     return m_state.load(std::memory_order_acquire);
 }
 
 inline void Coro::_start(std::coroutine_handle<> handle) noexcept {
     TFL_ASSERT(handle);
     TFL_ASSERT(!m_resume);
-    TFL_ASSERT(state() == State::NONE);
+    TFL_ASSERT(_state() == State::NONE);
 
     m_resume = handle;
     m_state.store(State::RUNNING, std::memory_order_release);
@@ -783,7 +890,7 @@ inline void Coro::_prepare_suspend(std::coroutine_handle<> handle) noexcept {
     TFL_ASSERT(handle);
     TFL_ASSERT(!m_resume);
     TFL_ASSERT(m_cache && !*m_cache);
-    TFL_ASSERT(state() == State::RUNNING);
+    TFL_ASSERT(_state() == State::RUNNING);
 
     m_resume = handle;
     m_state.store(State::SUSPENDED, std::memory_order_release);
@@ -791,7 +898,7 @@ inline void Coro::_prepare_suspend(std::coroutine_handle<> handle) noexcept {
 
 inline void Coro::_cancel_suspend() noexcept {
     TFL_ASSERT(m_resume);
-    TFL_ASSERT(state() == State::SUSPENDED);
+    TFL_ASSERT(_state() == State::SUSPENDED);
 
     m_resume = {};
     m_state.store(State::RUNNING, std::memory_order_release);
@@ -812,7 +919,7 @@ inline bool Coro::_commit_suspend() noexcept {
 
 inline void Coro::_reset() noexcept {
     TFL_ASSERT(!m_resume);
-    TFL_ASSERT(state() == State::RUNNING || state() == State::NONE);
+    TFL_ASSERT(_state() == State::RUNNING || _state() == State::NONE);
 
     m_state.store(State::NONE, std::memory_order_release);
 }
@@ -843,7 +950,7 @@ inline bool Coro::SilentForkOperation::await_suspend(std::coroutine_handle<> han
 
     TFL_ASSERT(!m_coro.m_resume);
     TFL_ASSERT(m_coro.m_cache && !*m_coro.m_cache);
-    TFL_ASSERT(m_coro.state() == State::RUNNING);
+    TFL_ASSERT(m_coro._state() == State::RUNNING);
 
     // 子 Work 占用父 Work 的一个 join slot。
     m_coro.work().m_join_counter.fetch_add(1, std::memory_order_relaxed);
@@ -870,7 +977,7 @@ inline bool Coro::ForkOperation<R, Deps...>::await_suspend(std::coroutine_handle
 
     TFL_ASSERT(!m_coro.m_resume);
     TFL_ASSERT(m_coro.m_cache && !*m_coro.m_cache);
-    TFL_ASSERT(m_coro.state() == State::RUNNING);
+    TFL_ASSERT(m_coro._state() == State::RUNNING);
 
     Work* ready = std::apply([this](const Deps&... deps) {
         return _launch_fork(deps...);

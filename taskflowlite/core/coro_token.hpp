@@ -60,7 +60,7 @@ inline CoroToken::CoroToken(std::weak_ptr<Coro> token) noexcept
 
 inline bool CoroToken::resume() noexcept {
     if (auto coro = m_token.lock()) {
-        return coro->resume();
+        return coro->_resume();
     }
     return false;
 }

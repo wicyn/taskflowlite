@@ -19,7 +19,7 @@ TaskflowLite（简称 tfl）是一个轻量级、仅头文件的 C++20 任务并
 
 [![TaskflowLite 任务图概览：分支、跳转、嵌套子图、TaskGroup、Coroutine 与 CoroToken 外部恢复](documentation/img/taskflowlite-overview.png)](documentation/img/taskflowlite-overview.png)
 
-协程节点支持 `call`、`fork/join` 和通过 `CoroToken` 恢复外部等待，详见[协程指南](documentation/coroutines.md)。
+协程节点支持 `call`、`fork/join`、`yield` 主动让出执行权和 `suspend` 等待外部通知，详见[协程指南](documentation/coroutines.md)。
 
 ## 特性
 
@@ -231,6 +231,8 @@ int result = answer.get();  // 42
 | `co_await coro.silent_fork(callable)` | 子任务已提交，不返回 Future |
 | `co_await coro.run(left, right)` | 等待这些互不重叠的图完成，传播局部异常。操作借用左值图，拥有右值图 |
 | `co_await coro.join()` | 已派生子任务完成，并重抛当前作用域归档的异常；子 Future 的结果与异常仍通过其 `get()` 读取 |
+| `co_await coro.yield()` | 主动让出执行权，由 Executor 自动重新调度。可能在同一 Worker 上恢复 |
+| `co_await coro.suspend(fn)` | `fn(CoroToken)` 返回 `true` 时等待 `token.resume()` 通知，返回 `false` 时直接继续。等待结果为 `void` |
 | `co_await operation` | 等待符合 `CoroOperation` 协议的外部操作；完成源通过 `CoroToken::resume()` 请求恢复 |
 
 `CoroTask<R>` 支持值、左值引用及 `void` 结果，由框架管理。子协程通过 `coro.call()` 调用；`CoroTask` 和 `AsyncFuture` 本身不提供直接 `co_await` 接口。

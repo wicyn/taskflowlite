@@ -19,7 +19,7 @@ Describe the dependencies between tasks, and the executor schedules ready tasks 
 
 [![TaskflowLite task graph overview: branches, jumps, nested graphs, TaskGroup, Coroutine, and external resumption through CoroToken](documentation/img/taskflowlite-overview.png)](documentation/img/taskflowlite-overview.png)
 
-Coroutine nodes support `call`, `fork/join`, and external resumption through `CoroToken`; see the [coroutine guide](documentation/coroutines.md).
+Coroutine nodes support `call`, `fork/join`, `yield` to reschedule work, and `suspend` to wait for an external notification. See the [coroutine guide](documentation/coroutines.md).
 
 ## Features
 
@@ -231,6 +231,8 @@ int result = answer.get();  // 42
 | `co_await coro.silent_fork(callable)` | A child has been submitted without returning a Future |
 | `co_await coro.run(left, right)` | Wait for these disjoint graphs and propagate their scoped exception. The operation borrows lvalues and owns rvalues |
 | `co_await coro.join()` | Spawned children have completed and any exception archived in the current scope is rethrown; child Future results and exceptions still require `get()` |
+| `co_await coro.yield()` | The executor reschedules the coroutine. It may resume on the same worker |
+| `co_await coro.suspend(fn)` | Wait for `token.resume()` if `fn(CoroToken)` returns `true`, or continue immediately if it returns `false`. The result is `void` |
 | `co_await operation` | An external operation following the `CoroOperation` protocol completes; its completion source requests resumption through `CoroToken::resume()` |
 
 `CoroTask<R>` supports value, lvalue-reference, and `void` results and is managed by the framework. Invoke child coroutines through `coro.call()`; `CoroTask` and `AsyncFuture` are not directly awaitable.

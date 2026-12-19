@@ -33,7 +33,7 @@ namespace tfl {
 /// 用户通过协程函数返回 CoroTask；不可手动移动或 _reset() 改变 Frame 的回收顺序。
 /// 子协程只能通过 Coro::call() 对称转移；CoroTask 不提供 operator co_await。
 /// Frame 的原始存储由共享内存池管理，挂起和恢复期间保持有效。
-/// CoroTask 可交给 TFL 的 CoroInvoker 管理，外部唤醒只能通过 Coro::resume() 进入 Executor。
+/// CoroTask 可交给 TFL 的 CoroInvoker 管理，外部唤醒只能通过 CoroToken::resume() 进入 Executor。
 /// @warning 所属 Coro 和所有借用对象必须覆盖 Frame 的生命周期。
 ///
 /// @tparam R 返回值类型，支持普通对象、左值引用和 void。
@@ -247,6 +247,32 @@ public:
         return CoroAwaiter<A>{m_coro, std::forward<A>(op)};
     }
 
+    /// @brief 校验所属 Coro，以引用传递让出操作。
+    [[nodiscard]] Coro::YieldOperation& await_transform(Coro::YieldOperation& op) {
+        if (std::addressof(op.m_coro) != std::addressof(m_coro)) [[unlikely]] {
+            TFL_THROW(Exception{"CoroTask: YieldOperation belongs to another Coro."});
+        }
+        return op;
+    }
+
+    [[nodiscard]] Coro::YieldOperation&& await_transform(Coro::YieldOperation&& op) {
+        return std::move(await_transform(op));
+    }
+
+    /// @brief 复用外部等待协议，借用当前 co_await 表达式中的注册函数。
+    template <typename F>
+    [[nodiscard]] auto await_transform(Coro::SuspendOperation<F>& op) {
+        if (std::addressof(op.m_coro) != std::addressof(m_coro)) [[unlikely]] {
+            TFL_THROW(Exception{"CoroTask: SuspendOperation belongs to another Coro."});
+        }
+        return CoroAwaiter<Coro::SuspendOperation<F>&>{m_coro, op};
+    }
+
+    template <typename F>
+    [[nodiscard]] auto await_transform(Coro::SuspendOperation<F>&& op) {
+        return await_transform(op);
+    }
+
     /// @brief 校验并透传同一 Coro 的延迟协程调用。
     template <typename T>
     [[nodiscard]] Coro::CallOperation<T>& await_transform(Coro::CallOperation<T>& op) {
@@ -260,11 +286,7 @@ public:
     /// @brief 校验并透传右值 CallOperation，不移动操作对象。
     template <typename T>
     [[nodiscard]] Coro::CallOperation<T>&& await_transform(Coro::CallOperation<T>&& op) {
-        if (std::addressof(op.m_coro) != std::addressof(m_coro)) [[unlikely]] {
-            TFL_THROW(Exception{"CoroTask: CallOperation belongs to another Coro."});
-        }
-
-        return std::move(op);
+        return std::move(await_transform(op));
     }
 
     /// @brief 校验并透传左值 JoinOperation，不复制操作对象。
@@ -278,11 +300,7 @@ public:
 
     /// @brief 校验并透传右值 JoinOperation，不移动操作对象。
     [[nodiscard]] Coro::JoinOperation&& await_transform(Coro::JoinOperation&& op) {
-        if (std::addressof(op.m_coro) != std::addressof(m_coro)) [[unlikely]] {
-            TFL_THROW(Exception{"CoroTask: JoinOperation belongs to another Coro."});
-        }
-
-        return std::move(op);
+        return std::move(await_transform(op));
     }
 
     /// @brief 校验并透传左值 RunOperation，不复制操作对象。
@@ -298,11 +316,7 @@ public:
     /// @brief 校验并透传右值 RunOperation，不移动操作对象。
     template <mutable_graph_holder... Ghs>
     [[nodiscard]] Coro::RunOperation<Ghs...>&& await_transform(Coro::RunOperation<Ghs...>&& op) {
-        if (std::addressof(op.m_coro) != std::addressof(m_coro)) [[unlikely]] {
-            TFL_THROW(Exception{"CoroTask: RunOperation belongs to another Coro."});
-        }
-
-        return std::move(op);
+        return std::move(await_transform(op));
     }
 
     /// @brief 校验并透传左值 SilentForkOperation，不复制操作对象。
@@ -316,11 +330,7 @@ public:
 
     /// @brief 校验并透传右值 SilentForkOperation，不移动操作对象。
     [[nodiscard]] Coro::SilentForkOperation&& await_transform(Coro::SilentForkOperation&& op) {
-        if (std::addressof(op.m_coro) != std::addressof(m_coro)) [[unlikely]] {
-            TFL_THROW(Exception{"CoroTask: SilentForkOperation belongs to another Coro."});
-        }
-
-        return std::move(op);
+        return std::move(await_transform(op));
     }
 
     /// @brief 校验并透传左值 ForkOperation，不复制操作对象。
@@ -336,11 +346,7 @@ public:
     /// @brief 校验并透传右值 ForkOperation，不移动操作对象。
     template <typename T, async_future... Deps>
     [[nodiscard]] Coro::ForkOperation<T, Deps...>&& await_transform(Coro::ForkOperation<T, Deps...>&& op) {
-        if (std::addressof(op.m_coro) != std::addressof(m_coro)) [[unlikely]] {
-            TFL_THROW(Exception{"CoroTask: ForkOperation belongs to another Coro."});
-        }
-
-        return std::move(op);
+        return std::move(await_transform(op));
     }
 
 private:

@@ -2,7 +2,7 @@
 
 本文按本仓库的 `core` 实现说明协程接口，完整可运行程序见
 [基础调用](../examples/40_coroutine.cpp)、[派生与汇合](../examples/41_coroutine_fork.cpp)、
-[外部完成与停止](../examples/42_coroutine_external.cpp)。包含 `<taskflowlite/taskflowlite.hpp>` 即可。
+[主动让出、外部完成与停止](../examples/42_coroutine_external.cpp)。库接口由 `<taskflowlite/taskflowlite.hpp>` 提供。
 
 ## 入口与结果
 
@@ -87,9 +87,50 @@ result.get();
 
 `run` 在等待时启动所有图，当前协程让出 Worker；在恢复点传播本批图的异常。操作借用可变左值图，拥有右值图持有者。每批图及嵌套模块必须互不重叠，借用对象须覆盖每次等待。操作允许顺序复用，锚点已有的停止状态随操作保留。`run<false>` 从独立停止域启动。
 
-## 外部操作与 CoroToken
+## yield 主动让出 Worker
 
-自定义操作满足 `tfl::CoroOperation`：
+长循环可以在批次之间调用 `co_await coro.yield()`，给其他就绪任务运行的机会。
+Executor 自动重新调度当前 Work，无需外部通知。协程可能立即在同一 Worker 上恢复，
+调度器不保证切换线程或其他任务一定先执行。
+
+```cpp
+auto task = executor.async([](tfl::Coro& coro) -> tfl::CoroTask<long long> {
+    long long sum = 0;
+    for (int i = 1; i <= 100000; ++i) {
+        sum += i;
+        if (i % 1000 == 0 && i < 100000) co_await coro.yield();
+    }
+    co_return sum;
+});
+auto sum = task.get();
+```
+
+## suspend 等待外部通知
+
+如果只需要等一个完成信号，可以用 `co_await coro.suspend(fn)`。框架按值保存注册函数
+`fn`，在登记挂起点后调用它，传入本次等待的 `CoroToken`。注册函数必须返回 `bool`，
+整个 `co_await` 表达式的结果为 `void`。
+
+```cpp
+std::promise<tfl::CoroToken> registered;
+auto notification = registered.get_future();
+auto task = executor.async([&](tfl::Coro& coro) -> tfl::CoroTask<> {
+    co_await coro.suspend([&registered](tfl::CoroToken token) {
+        registered.set_value(std::move(token));
+        return true;
+    });
+});
+auto token = notification.get();  // 在 Executor 外等待注册
+const bool accepted = token.resume();
+task.get();
+```
+
+这里用 `<future>` 中的 `std::promise` 将令牌交给外部线程。实际接入 I/O 时，由完成回调
+调用 `token.resume()`。若注册期间就收到通知，协程会在注册函数返回 `true` 后直接继续。
+
+## 自定义外部操作与 CoroToken
+
+需要预先检查就绪状态或返回结果时，可以定义满足 `tfl::CoroOperation` 的操作。
 
 ```cpp
 bool await_ready();
@@ -98,16 +139,18 @@ R await_resume();
 ```
 
 `await_ready() == true` 时直接取结果，不登记挂起。
-否则框架先登记恢复点，再调用 `await_suspend(token)`：
+否则框架先登记恢复点，再调用 `await_suspend(token)`。
+`coro.suspend(fn)` 中的 `fn(token)` 与 `await_suspend(token)` 遵守相同的规则。
 
 | 操作结果 | 责任与行为 |
 | --- | --- |
-| 返回 false | 当前协程继续；不得已通知恢复，也不得遗留有效回调 |
+| 返回 false | 当前协程立即继续。只有在尚未发送恢复通知且未留下有效回调时，才能返回 `false` |
 | 返回 true | 外部完成源最终调用一次 `token.resume()`；允许注册期间同步完成 |
-| 抛异常 | 撤销登记并向协程传播；不得已通知恢复，也不得遗留有效回调 |
+| 抛异常 | 撤销登记并向协程传播异常。抛出前须确保尚未发送恢复通知且未留下有效回调 |
 
 三个接口均允许抛异常，可在协程内捕获。操作 `await_resume()` 的返回类型原样转发。
-外部恢复仅通过 Token 进入 Executor，不能在 I/O 线程直接调用 coroutine handle。
+外部线程只能通过 `CoroToken::resume()` 提交恢复请求。原先直接调用 `coro.resume()` 的代码
+应改为在注册时保存本次等待的 Token，完成时调用 `token.resume()`。
 
 Token 可复制、移动，但不可默认构造。`resume()` 返回是否接收本次恢复请求，
 不代表协程已经执行完。当前等待结束后，该等待的 Token 失效：`resume()` 返回 false，

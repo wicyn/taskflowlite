@@ -99,6 +99,8 @@ export const memberNotes = {
   fork:'Await submission, not completion. The returned future exposes the child result after joining.',
   silent_fork:'Await submission without obtaining a future. Join before borrowed state expires.',
   join:'Suspend until spawned work completes. Inspect each child future for its own result or error.',
+  yield:'Reschedule the current coroutine to give other work a turn. It may resume on the same worker.',
+  suspend:'Register a callback with a CoroToken. Return true to wait for a single resume request or false to continue immediately.',
   resume:'Request resumption of the current external wait. Acceptance is not synchronous completion.',
   allocate:'Obtain raw storage. Construct and destroy objects separately and use matching deallocation arguments.',
   deallocate:'Return the original allocation with the required matching parameters. Never return a block twice.',

@@ -36,6 +36,7 @@ class ScopedExceptionAnchor;
 class SharedWorkStack;
 
 class Coro;
+class CoroToken;
 
 template <typename>
 class CoroTask;

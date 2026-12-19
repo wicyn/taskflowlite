@@ -837,7 +837,7 @@ private:
     /// @pre work 非空。
     void _schedule(Worker& wr, Work* work) noexcept;
 
-    /// @brief 从非 Worker 上下文调度单个任务。
+    /// @brief 通过共享调度分片调度单个任务。
     ///
     /// 直接发布到共享调度分片，发布完成后通知一个等待中的 Worker。
     /// @param work 待调度的 Work。

@@ -36,7 +36,7 @@ cmake --build build/examples --config Release --target tfl_ex_01_basic_dag
 | [39_observer_errors.cpp](39_observer_errors.cpp) | 在 noexcept 观察回调内保存错误并在任务完成后读取 |
 | [40_coroutine.cpp](40_coroutine.cpp) | Coroutine 节点、call 子协程与 run 多图 |
 | [41_coroutine_fork.cpp](41_coroutine_fork.cpp) | fork 依赖、join 与结果读取 |
-| [42_coroutine_external.cpp](42_coroutine_external.cpp) | 外部 CoroToken、协作停止与令牌失效 |
+| [42_coroutine_external.cpp](42_coroutine_external.cpp) | `yield` 主动让出、`suspend` 等待外部 Token、协作停止与令牌失效 |
 
 示例 05 用图完成回调收尾互斥路径，并演示如何汇合固定选中的多个强前驱。示例 06 和 12 显式选择 Jump 的结束目标，示例 12 检查训练恰好运行五轮且只保存一次。
 
