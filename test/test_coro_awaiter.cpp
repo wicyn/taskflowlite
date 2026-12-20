@@ -18,6 +18,25 @@ static_assert(can_suspend<bool (*)(tfl::CoroToken)>);
 static_assert(!can_suspend<void (*)(tfl::CoroToken)>);
 static_assert(!can_suspend<bool (*)()>);
 
+using SuspendOp = decltype(std::declval<tfl::Coro&>().suspend([](tfl::CoroToken) { return false; }));
+static_assert(std::movable<SuspendOp> && !std::is_copy_constructible_v<SuspendOp> && !std::is_copy_assignable_v<SuspendOp>);
+static_assert(requires(tfl::CoroTask<>::promise_type& promise, SuspendOp& op) {
+    { promise.await_transform(op) } -> std::same_as<tfl::CoroAwaiter<SuspendOp&>>;
+    { promise.await_transform(std::move(op)) } -> std::same_as<tfl::CoroAwaiter<SuspendOp>>;
+});
+
+struct CopyOnlyRegistration {
+    explicit CopyOnlyRegistration(int& count) : calls{count} {}
+    CopyOnlyRegistration(const CopyOnlyRegistration&) = default;
+    CopyOnlyRegistration(CopyOnlyRegistration&&) = delete;
+
+    int& calls;
+    bool operator()(tfl::CoroToken) noexcept {
+        ++calls;
+        return false;
+    }
+};
+
 struct ImmediateOperation {
     bool ready;
     bool notify;
@@ -125,6 +144,35 @@ TEST_CASE("Coro: repeated yields resume the active call frame", "[coro][yield][c
         co_return value;
     });
     REQUIRE(result.get() == 64 * 65 / 2);
+}
+
+TEST_CASE("Coro: suspend binds to the awaiting coroutine when passed to a fork", "[coro][suspend][fork]") {
+    tfl::Executor executor(1);
+    auto result = executor.async([](tfl::Coro& creator) -> tfl::CoroTask<bool> {
+        bool resumed = false;
+        auto op = creator.suspend([&](tfl::CoroToken token) {
+            resumed = token.resume();
+            return resumed;  // A rejected notification must not leave the child parked.
+        });
+        auto child = co_await creator.fork([&](tfl::Coro& waiter) -> tfl::CoroTask<bool> {
+            co_await std::move(op);
+            co_return &waiter != &creator && resumed;
+        });
+        co_await creator.join();
+        co_return child.get();
+    });
+    REQUIRE(result.get());
+}
+
+TEST_CASE("Coro: a temporary suspend operation can own a copy-only registration", "[coro][suspend]") {
+    tfl::Executor executor(1);
+    auto result = executor.async([](tfl::Coro& coro) -> tfl::CoroTask<int> {
+        int calls = 0;
+        CopyOnlyRegistration fn{calls};
+        co_await coro.suspend(fn);
+        co_return calls;
+    });
+    REQUIRE(result.get() == 1);
 }
 
 TEST_CASE("Coro: suspend rolls back declined or throwing registrations before inline resume", "[coro][suspend]") {

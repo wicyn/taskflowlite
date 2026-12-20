@@ -111,6 +111,10 @@ auto sum = task.get();
 `fn`，在登记挂起点后调用它，传入本次等待的 `CoroToken`。注册函数必须返回 `bool`，
 整个 `co_await` 表达式的结果为 `void`。
 
+`coro.suspend(fn)` 返回的操作可以移动、不能复制。它在 `co_await` 时绑定实际等待的协程，
+因此可以交给另一个协程等待。和其他 `CoroOperation` 一样，`co_await op` 借用操作对象，
+`co_await std::move(op)` 则将其交给等待方持有。借用的操作和回调引用的数据都必须存活到等待结束。
+
 ```cpp
 std::promise<tfl::CoroToken> registered;
 auto notification = registered.get_future();

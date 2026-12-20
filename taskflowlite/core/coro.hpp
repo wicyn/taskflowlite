@@ -118,16 +118,20 @@ public:
         Coro& m_coro;
     };
 
-    /// @brief 通过 CoroAwaiter 登记一次外部等待，注册函数按值保存在操作对象内。
+    /// @brief 按值保存注册函数，由 CoroAwaiter 在 co_await 时绑定实际等待的协程。
     template <typename F>
     class [[nodiscard("SuspendOperation must be co_awaited")]] SuspendOperation final
-        : public std::suspend_always, public Immovable<SuspendOperation<F>> {
+        : public std::suspend_always, public MoveOnly<SuspendOperation<F>> {
         friend class Coro;
 
-        template <typename>
-        friend class CoroTask;
-
     public:
+        SuspendOperation(SuspendOperation&&) = default;
+        SuspendOperation& operator=(SuspendOperation&&) = default;
+
+        /// @brief 注册函数显式禁用移动时，转交操作对象只复制其注册函数。
+        SuspendOperation(SuspendOperation&& other) noexcept(std::is_nothrow_copy_constructible_v<F>)
+            requires (!std::is_move_constructible_v<F> && std::is_copy_constructible_v<F>);
+
         /// @brief 在框架登记恢复点之后，将本次等待的 Token 交给注册函数。
         /// @param token 本次等待的外部恢复令牌。
         /// @return 注册成功时返回 true，无须等待时返回 false。
@@ -136,9 +140,9 @@ public:
     private:
         /// @brief 按值保存注册函数，延迟到 await_suspend 时调用。
         template <typename T>
-        explicit SuspendOperation(Coro& coro, T&& fn) noexcept(std::is_nothrow_constructible_v<F, T&&>);
+            requires std::constructible_from<F, T&&>
+        explicit SuspendOperation(T&& fn) noexcept(std::is_nothrow_constructible_v<F, T&&>);
 
-        Coro& m_coro;
         F m_register;
     };
 
@@ -568,22 +572,23 @@ public:
         requires (sizeof...(Ghs) > 0 && (std::constructible_from<detail::captured_t<Ghs>, Ghs&&> && ...))
     [[nodiscard]] auto run(Ghs&&... ghs) noexcept(std::is_nothrow_constructible_v<std::tuple<detail::captured_t<Ghs>...>, Ghs&&...>) -> RunOperation<Ghs...>;
 
-    /// @brief 创建可通过 co_await 等待当前 Work 已派生子任务的操作。
-    /// @return 关联当前 Coro 的 JoinOperation；不会消费任何 Future。
-    [[nodiscard]] JoinOperation join() noexcept;
-
-    /// @brief 主动让出当前 Worker，允许其他就绪任务运行。
-    /// @note 不分配 Token，不保证切换线程或其他任务一定先执行。
-    [[nodiscard]] YieldOperation yield() noexcept;
-
     /// @brief 挂起当前协程，等待外部完成通知；等待结果为 void。
     /// @param fn 接收 CoroToken 并返回 bool 的注册函数，仅在 co_await 时调用。
+    /// @note 操作不绑定创建者；co_await 借用左值操作，按值接收右值操作。
     /// @note 返回 true 时必须通知一次 token.resume()，允许在注册期间同步通知。
     /// @warning 返回 false 或抛异常时不得已发出通知，也不得遗留有效回调。
     ///          停止请求不会自动唤醒等待中的协程。
     template <typename F>
         requires (capturable<F> && std::same_as<std::invoke_result_t<std::decay_t<F>&, CoroToken&&>, bool>)
     [[nodiscard]] auto suspend(F&& fn) noexcept(std::is_nothrow_constructible_v<std::decay_t<F>, F&&>) -> SuspendOperation<std::decay_t<F>>;
+
+    /// @brief 主动让出当前 Worker，允许其他就绪任务运行。
+    /// @note 不分配 Token，不保证切换线程或其他任务一定先执行。
+    [[nodiscard]] YieldOperation yield() noexcept;
+
+    /// @brief 创建可通过 co_await 等待当前 Work 已派生子任务的操作。
+    /// @return 关联当前 Coro 的 JoinOperation；不会消费任何 Future。
+    [[nodiscard]] JoinOperation join() noexcept;
 
 private:
     /// @brief 尝试为当前已登记的外部挂起点提交一次恢复通知。
@@ -778,6 +783,59 @@ inline auto Coro::call(T&& task) noexcept(std::is_nothrow_constructible_v<std::d
     return CallOperation<std::decay_t<T>>{*this, std::forward<T>(task)};
 }
 
+// ============================================================================
+// Coro::SuspendOperation
+// ============================================================================
+
+template <typename F>
+inline Coro::SuspendOperation<F>::SuspendOperation(SuspendOperation&& other) noexcept(std::is_nothrow_copy_constructible_v<F>)
+    requires (!std::is_move_constructible_v<F> && std::is_copy_constructible_v<F>)
+    : m_register(std::as_const(other.m_register)) {}
+
+template <typename F>
+template <typename T>
+    requires std::constructible_from<F, T&&>
+inline Coro::SuspendOperation<F>::SuspendOperation(T&& fn) noexcept(std::is_nothrow_constructible_v<F, T&&>)
+    : m_register(std::forward<T>(fn)) {}
+
+template <typename F>
+inline bool Coro::SuspendOperation<F>::await_suspend(CoroToken&& token) {
+    return std::invoke(m_register, std::move(token));
+}
+
+template <typename F>
+    requires (capturable<F> && std::same_as<std::invoke_result_t<std::decay_t<F>&, CoroToken&&>, bool>)
+inline auto Coro::suspend(F&& fn) noexcept(std::is_nothrow_constructible_v<std::decay_t<F>, F&&>) -> SuspendOperation<std::decay_t<F>> {
+    return SuspendOperation<std::decay_t<F>>{std::forward<F>(fn)};
+}
+
+// ============================================================================
+// Coro::YieldOperation
+// ============================================================================
+
+inline Coro::YieldOperation::YieldOperation(Coro& coro) noexcept
+    : m_coro{coro} {}
+
+inline void Coro::YieldOperation::await_suspend(std::coroutine_handle<> handle) noexcept {
+    TFL_ASSERT(handle);
+    TFL_ASSERT(!m_coro.m_resume);
+    TFL_ASSERT(m_coro.m_cache && !*m_coro.m_cache);
+    TFL_ASSERT(m_coro._state() == State::RUNNING);
+
+    // 直接发布到共享栈，保留基准 join slot，留空 cache 以返回调度循环。
+    // 发布后其他 Worker 可能立即恢复并销毁当前帧。
+    m_coro.m_resume = handle;
+    m_coro.executor()._schedule(std::addressof(m_coro.work()));
+}
+
+inline Coro::YieldOperation Coro::yield() noexcept {
+    return YieldOperation{*this};
+}
+
+// ============================================================================
+// Coro::JoinOperation
+// ============================================================================
+
 inline bool Coro::JoinOperation::await_suspend(std::coroutine_handle<> handle) noexcept {
     TFL_ASSERT(handle);
     TFL_ASSERT(!m_coro.m_resume);
@@ -808,50 +866,6 @@ inline Coro::JoinOperation::JoinOperation(Coro& coro) noexcept
 
 inline Coro::JoinOperation Coro::join() noexcept {
     return JoinOperation{*this};
-}
-
-// ============================================================================
-// Coro::YieldOperation
-// ============================================================================
-
-inline Coro::YieldOperation::YieldOperation(Coro& coro) noexcept
-    : m_coro{coro} {}
-
-inline void Coro::YieldOperation::await_suspend(std::coroutine_handle<> handle) noexcept {
-    TFL_ASSERT(handle);
-    TFL_ASSERT(!m_coro.m_resume);
-    TFL_ASSERT(m_coro.m_cache && !*m_coro.m_cache);
-    TFL_ASSERT(m_coro._state() == State::RUNNING);
-
-    // 直接发布到共享栈，保留基准 join slot，留空 cache 以返回调度循环。
-    // 发布后其他 Worker 可能立即恢复并销毁当前帧。
-    m_coro.m_resume = handle;
-    m_coro.executor()._schedule(std::addressof(m_coro.work()));
-}
-
-inline Coro::YieldOperation Coro::yield() noexcept {
-    return YieldOperation{*this};
-}
-
-// ============================================================================
-// Coro::SuspendOperation
-// ============================================================================
-
-template <typename F>
-template <typename T>
-inline Coro::SuspendOperation<F>::SuspendOperation(Coro& coro, T&& fn) noexcept(std::is_nothrow_constructible_v<F, T&&>)
-    : m_coro{coro}
-    , m_register(std::forward<T>(fn)) {}
-
-template <typename F>
-inline bool Coro::SuspendOperation<F>::await_suspend(CoroToken&& token) {
-    return std::invoke(m_register, std::move(token));
-}
-
-template <typename F>
-    requires (capturable<F> && std::same_as<std::invoke_result_t<std::decay_t<F>&, CoroToken&&>, bool>)
-inline auto Coro::suspend(F&& fn) noexcept(std::is_nothrow_constructible_v<std::decay_t<F>, F&&>) -> SuspendOperation<std::decay_t<F>> {
-    return SuspendOperation<std::decay_t<F>>{*this, std::forward<F>(fn)};
 }
 
 // ============================================================================
